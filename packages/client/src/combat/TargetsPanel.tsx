@@ -31,6 +31,7 @@ export interface TargetsPanelProps {
 const KINDS: Array<{ id: Category["kind"]; label: string }> = [
   { id: "all", label: "Tutti" },
   { id: "pc", label: "Solo PG" },
+  { id: "npc", label: "Solo NPC" },
   { id: "monster", label: "Solo mostri" },
   { id: "object", label: "Solo oggetti" }
 ];

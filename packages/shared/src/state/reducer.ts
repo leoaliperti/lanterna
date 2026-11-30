@@ -39,9 +39,9 @@ import {
   tokenChange,
   type ApplyResult,
 } from "./reducer-util.js";
-import { Tick, applyCombatCommand, removeParticipant } from "./combat-reducer.js";
+import { Tick, applyCombatCommand, playerMoveInCombat, removeParticipant, writeCombat } from "./combat-reducer.js";
 import { damagePatch, healPatch, resolveTarget, tempHpPatch, withCondition, withoutCondition } from "./combat-ops.js";
-import { derivedEffectId, type Effect, type GroupAction } from "./combat.js";
+import { DEAD_CONDITION, derivedEffectId, type Combat, type Effect, type GroupAction } from "./combat.js";
 
 /**
  * Riduttore puro: `applyCommand(state, command, actor)`.
@@ -91,10 +91,60 @@ function apply(state: CampaignState, cmd: Command, actor: Actor): ApplyResult {
       const raw = snap ? snapToGrid(cmd.x, cmd.y, token.size, scene.grid) : { x: cmd.x, y: cmd.y };
       const pos = clampToScene(raw.x, raw.y, scene);
       if (pos.x === token.x && pos.y === token.y) return done(state, state, [], []);
+      // In combattimento il giocatore muove solo il proprio token, nel suo turno, entro la velocità (muri e terreno contano).
+      let withCombat = state;
+      let inverse: Command[] = [];
+      if (!gm) {
+        const check = playerMoveInCombat(state, token, scene, pos);
+        if (!check.ok) return err(check.code, check.message);
+        if (check.combat) {
+          const before = combatOf(state, scene.id);
+          withCombat = writeCombat(state, scene.id, check.combat);
+          inverse = [{ type: "combat.restore", sceneId: scene.id, combat: before }];
+        }
+      }
       const next: Token = { ...token, x: pos.x, y: pos.y };
-      return done(state, replaceToken(state, next), [tokenChange(state, token, next)], [
+      return done(state, replaceToken(withCombat, next), [tokenChange(state, token, next)], [
         { type: "token.move", tokenId: token.id, x: token.x, y: token.y, snap: false },
+        ...inverse,
       ]);
+    }
+
+    case "terrain.paint": {
+      if (!gm) return err("FORBIDDEN", MESSAGES.gmOnly);
+      const scene = findScene(state, cmd.sceneId);
+      if (!scene) return err("NOT_FOUND", MESSAGES.sceneNotFound);
+      // Celle davvero cambiate: solo quelle entrano nell'inverso (annulla = il contrario, sulle stesse celle).
+      const have = new Set<number>();
+      const cur = scene.difficult ?? [];
+      for (let i = 0; i + 1 < cur.length; i += 2) have.add(cur[i]! * 1000003 + cur[i + 1]!);
+      const changed: number[] = [];
+      const seen = new Set<number>();
+      for (let i = 0; i + 1 < cmd.cells.length; i += 2) {
+        const k = cmd.cells[i]! * 1000003 + cmd.cells[i + 1]!;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        if (have.has(k) === cmd.paint) continue; // già com'è
+        changed.push(cmd.cells[i]!, cmd.cells[i + 1]!);
+      }
+      if (changed.length === 0) return done(state, state, [], []);
+      const set = new Map<number, [number, number]>();
+      for (let i = 0; i + 1 < cur.length; i += 2) set.set(cur[i]! * 1000003 + cur[i + 1]!, [cur[i]!, cur[i + 1]!]);
+      for (let i = 0; i + 1 < changed.length; i += 2) {
+        const k = changed[i]! * 1000003 + changed[i + 1]!;
+        if (cmd.paint) set.set(k, [changed[i]!, changed[i + 1]!]);
+        else set.delete(k);
+      }
+      if (set.size > LIMITS.maxTerrainCells) return err("INVALID", MESSAGES.tooMany);
+      const rest = withoutDifficult(scene);
+      const flat = [...set.values()].sort((a, b) => a[1] - b[1] || a[0] - b[0]).flat();
+      const next: Scene = flat.length > 0 ? { ...rest, difficult: flat } : rest;
+      return done(
+        state,
+        { ...state, scenes: state.scenes.map((s) => (s.id === scene.id ? next : s)) },
+        [{ type: "scene", before: scene, after: next, activeSceneId: state.activeSceneId, fog: fogOf(state, scene.id) }],
+        [{ type: "terrain.paint", sceneId: scene.id, paint: !cmd.paint, cells: changed }],
+      );
     }
 
     case "token.create": {
@@ -137,15 +187,32 @@ function apply(state: CampaignState, cmd: Command, actor: Actor): ApplyResult {
         const value = key === "rotation" ? normalizeRotation(patch.rotation as number) : patch[key];
         (next as Record<string, unknown>)[key] = value;
         (old as Record<string, unknown>)[key] =
-          key === "vision" || key === "faction" ? (token[key] ?? null) : key === "effects" ? (token.effects ?? []) : token[key];
+          key === "vision" || key === "faction" ? (token[key] ?? null) : key === "effects" ? (token.effects ?? []) : key === "deathHp" ? (token.deathHp ?? null) : token[key];
       }
-      // Forma canonica: niente `faction` nullo né `effects` vuoto.
+      // Forma canonica: niente `faction` nullo, `effects` vuoto o `deathHp` nullo.
       if (next.faction === null) delete next.faction;
       if (next.effects && next.effects.length === 0) delete next.effects;
+      if (next.deathHp === null) delete next.deathHp;
       if (patch.effects && !effectsAnchored(state, next)) return err("INVALID", MESSAGES.unknownTurnOf);
+      // "Morto" (condizione): PF a 0 e ricordo dei PF di prima; tornando in vita si ripristinano.
+      const wasDead = hasDeadCondition(token);
+      const isDead = hasDeadCondition(next);
+      if (next.health && !wasDead && isDead && next.health.current > 0) {
+        next.deathHp = next.health.current;
+        next.health = { ...next.health, current: 0 };
+        if (!("health" in old)) old.health = token.health;
+        if (!("deathHp" in old)) old.deathHp = token.deathHp ?? null;
+      } else if (next.health && wasDead && !isDead && token.deathHp !== undefined) {
+        next.health = { ...next.health, current: Math.min(token.deathHp, next.health.max) };
+        delete next.deathHp;
+        if (!("health" in old)) old.health = token.health;
+        if (!("deathHp" in old)) old.deathHp = token.deathHp;
+      }
       if (JSON.stringify(next) === JSON.stringify(token)) return done(state, state, [], []);
-      return done(state, replaceToken(state, next), [tokenChange(state, token, next)], [
+      const cascade = deathCascade(state, token, next);
+      return done(state, replaceToken(cascade?.state ?? state, next), [tokenChange(state, token, next), ...(cascade?.changes ?? [])], [
         { type: "token.update", tokenId: token.id, patch: old },
+        ...(cascade?.inverse ?? []),
       ]);
     }
 
@@ -576,6 +643,47 @@ function expandAction(action: GroupAction, t: Token): Command | null {
       if (action.dx === 0 && action.dy === 0) return null;
       return { type: "token.move", tokenId: t.id, x: t.x + action.dx, y: t.y + action.dy, snap: false };
   }
+}
+
+/** La scena senza il campo `difficult` (forma canonica quando non c'è terreno). */
+function withoutDifficult(scene: Scene): Scene {
+  const copy: Scene = { ...scene };
+  delete copy.difficult;
+  return copy;
+}
+
+function hasDeadCondition(token: Token): boolean {
+  return token.conditions.some((c) => c.id === DEAD_CONDITION.id);
+}
+
+/**
+ * "Morto" (flag) fuori dal combattimento: il token esce dall'ordine di iniziativa e, se torna in vita con
+ * un combattimento attivo, rientra SENZA iniziativa (la tira di nuovo). Null se il flag non cambia o non c'è combattimento.
+ */
+function deathCascade(state: CampaignState, before: Token, after: Token): { state: CampaignState; changes: StateChange[]; inverse: Command[] } | null {
+  const wasDead = hasDeadCondition(before);
+  const isDead = hasDeadCondition(after);
+  if (wasDead === isDead) return null;
+  const combat = combatOf(state, after.sceneId);
+  if (!combat) return null;
+  const tick = new Tick(replaceToken(state, after));
+  const inverse: Command[] = [{ type: "combat.restore", sceneId: combat.sceneId, combat }];
+  const participant = combat.participants.find((p) => p.tokenId === after.id);
+  let next: Combat | null;
+  if (isDead && participant) {
+    next = removeParticipant(tick, combat, participant.id);
+  } else if (!isDead && !participant && combat.participants.length < LIMITS.maxParticipants) {
+    next = {
+      ...combat,
+      participants: [...combat.participants, { id: after.id, tokenId: after.id, name: null, initiative: null, hidden: false, hideInitiative: false }],
+    };
+  } else {
+    return null;
+  }
+  const others = (tick.state.combats ?? []).filter((c) => c.sceneId !== combat.sceneId);
+  tick.state = { ...tick.state, combats: next ? [...others, next] : others };
+  const fin = tick.finish();
+  return { state: tick.state, changes: [...fin.changes, ...tick.notices], inverse: [...inverse, ...fin.inverse] };
 }
 
 /** Gli effetti del token sono ancorati a token esistenti della stessa scena (o a lui stesso)? */

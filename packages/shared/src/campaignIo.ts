@@ -125,7 +125,7 @@ export type ArchiveAsset = z.infer<typeof ArchiveAssetSchema>;
 
 /** Scheda: `doc` si valida con lo schema delle schede (`sheetDocSchema`) all'importazione. */
 export const ArchiveSheetSchema = z.strictObject({
-  kind: z.enum(["pc", "monster"]),
+  kind: z.enum(["pc", "npc", "monster"]),
   ownerRef: MemberRefSchema.nullable(),
   /** Id del token collegato (nel documento `tokens.json`), se esiste ancora. */
   tokenId: z.string().max(LIMITS.idMaxLength).nullable(),

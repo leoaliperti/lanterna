@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import {
-  ArrowDownToLine, BatteryLow, Ban, Eye, EyeOff, Ghost, Gem, Heart, Link, Moon, Skull, Sparkles, VolumeX, Zap, Hand
+  ArrowDownToLine, BatteryLow, Ban, Eye, EyeOff, FlaskConical, Ghost, Gem, Heart, Link, Moon, Skull, Sparkles, VolumeX, Zap, Hand
 } from "lucide-react";
 import { CONDITIONS, type Condition } from "@lanterna/shared";
 
@@ -34,7 +34,7 @@ const ICONS: Record<Condition, typeof Eye> = {
   invisible: Eye,
   paralyzed: Zap,
   petrified: Gem,
-  poisoned: Skull,
+  poisoned: FlaskConical,
   prone: ArrowDownToLine,
   restrained: Link,
   stunned: Sparkles,
@@ -63,7 +63,7 @@ export const CONDITION_SYMBOLS: Record<string, string> = {
   invisible: "👻",
   paralyzed: "⚡",
   petrified: "🗿",
-  poisoned: "☠️",
+  poisoned: "🧪",
   prone: "⬇️",
   restrained: "⛓️",
   stunned: "💫",

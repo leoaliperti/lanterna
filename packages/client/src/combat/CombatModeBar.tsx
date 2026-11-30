@@ -34,6 +34,13 @@ export function CombatModeBar({ view, sceneId, isGm }: CombatModeBarProps) {
 
   const turnId = turnTokenId(combat);
   const turnName = view.tokens.find((t) => t.id === turnId)?.name;
+  // Il giocatore nel proprio turno: quanto gli resta da muovere e lo scatto.
+  const mine = !isGm ? combat.participants.find((p) => p.tokenId !== null && p.id === turnId && view.tokens.some((t) => t.id === p.tokenId && t.ownerUserId === view.viewer.userId)) : undefined;
+  const myToken = mine ? view.tokens.find((t) => t.id === mine.tokenId) : undefined;
+  const unitsPerCell = view.scenes.find((s) => s.id === sceneId)?.scale.unitsPerCell ?? 5;
+  const budget = myToken ? ((myToken.speed ?? 30) / unitsPerCell) * (mine?.dashed ? 2 : 1) : 0;
+  const left = Math.max(0, Math.round((budget - (mine?.moved ?? 0)) * 10) / 10);
+  const unconscious = myToken?.conditions.some((c) => c.id === "unconscious") ?? false;
   return (
     <div className="c-mode-bar" role="status" aria-live="polite">
       <Badge tone="tint">Round {combat.round}</Badge>
@@ -43,6 +50,20 @@ export function CombatModeBar({ view, sceneId, isGm }: CombatModeBarProps) {
           <IconButton label="Turno precedente" icon={<ChevronLeft size={16} />} onClick={() => void run({ type: "combat.previous", sceneId })} />
           <IconButton label="Turno successivo" icon={<ChevronRight size={16} />} onClick={() => void run({ type: "combat.next", sceneId })} />
         </>
+      ) : null}
+      {mine && myToken ? (
+        unconscious ? (
+          <span className="t-subhead">Privo di sensi: nessuna azione di movimento.</span>
+        ) : (
+          <>
+            <span className="t-subhead" aria-label="Movimento residuo">
+              Movimento: restano {left} di {budget} celle
+            </span>
+            <Button size="sm" variant={mine.dashed ? "tinted" : "gray"} aria-pressed={mine.dashed ?? false} onClick={() => void run({ type: "combat.dash", sceneId, participantId: mine.id })}>
+              Scatto
+            </Button>
+          </>
+        )
       ) : null}
     </div>
   );

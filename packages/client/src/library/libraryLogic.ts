@@ -4,7 +4,7 @@ import { spawnPoint, type TokenDraft } from "../table/tokenDraft";
 
 /** Logica pura della libreria: cosa si salva dall'editor dei token e come si crea un'istanza in scena. */
 
-export const KIND_LABEL: Record<LibraryItem["kind"], string> = { pc: "Personaggio", monster: "Mostro", object: "Oggetto" };
+export const KIND_LABEL: Record<LibraryItem["kind"], string> = { pc: "Personaggio", npc: "NPC", monster: "Mostro", object: "Oggetto" };
 
 /** Corpo di `POST /library` a partire da ciò che si vede nell'editor del token. */
 export function libraryInputFromDraft(

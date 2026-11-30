@@ -12,7 +12,7 @@ import { deleteLibraryItem, hasStats, listLibrary, updateLibraryItem, type AnyLi
 import { KIND_LABEL, LIBRARY_DRAG_TYPE, instanceCommand, setDraggedItem } from "./libraryLogic";
 import { createLinkedSheet } from "./linkedSheet";
 
-type Filter = "all" | "pc" | "monster" | "object";
+type Filter = "all" | "pc" | "npc" | "monster" | "object";
 
 /** Evento che il resto del client emette quando la libreria cambia (es. "Salva nella libreria" dall'editor). */
 export const LIBRARY_CHANGED = "lanterna:library-changed";
@@ -124,6 +124,7 @@ export function LibraryPanel({ view, scene, tokens, onAdded }: LibraryPanelProps
         options={[
           { value: "all", label: "Tutti" },
           { value: "pc", label: "PG" },
+          { value: "npc", label: "NPC" },
           { value: "monster", label: "Mostri" },
           { value: "object", label: "Oggetti" }
         ]}

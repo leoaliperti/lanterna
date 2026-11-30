@@ -58,6 +58,8 @@ type Active =
 export class DrawTools {
   fogBrush: FogBrush = "rect";
   fogMode: FogMode = "reveal";
+  /** Lo strumento è il terreno difficile: le forme vanno a `onTerrainShape`, non alla nebbia. */
+  terrain = false;
   wallMode: WallMode = "draw";
   fogPreview: FogPreview | null = null;
   wallPreview: WallPreview | null = null;
@@ -245,7 +247,12 @@ export class DrawTools {
   private endFog(a: Extract<Active, { kind: "fog" }>, m: Point, e: { alt?: boolean }) {
     const shape = this.shapeFor(a, m, e);
     this.fogPreview = null;
-    if (shape) this.ctx.handlers().onFogShape?.(shape, this.fogMode);
+    if (shape) this.emitShape(shape);
+  }
+
+  private emitShape(shape: FogShape) {
+    if (this.terrain) this.ctx.handlers().onTerrainShape?.(shape, this.fogMode);
+    else this.ctx.handlers().onFogShape?.(shape, this.fogMode);
   }
 
   private polygonPreview(m: Point, e: { alt?: boolean }) {
@@ -294,7 +301,7 @@ export class DrawTools {
     this.lastTap = null;
     this.ctx.invalidate();
     if (!shape) return false;
-    this.ctx.handlers().onFogShape?.(shape, this.fogMode);
+    this.emitShape(shape);
     return true;
   }
 

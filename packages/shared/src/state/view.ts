@@ -41,7 +41,7 @@ import { clipSegmentToMask, type Wall } from "./walls.js";
  * aggiunto al modello non arriva ai giocatori finché non lo si aggiunge qui.
  */
 
-export const TokenViewSchema = TokenSchema.omit({ gmNotes: true, effects: true, faction: true }).extend({
+export const TokenViewSchema = TokenSchema.omit({ gmNotes: true, effects: true, faction: true, deathHp: true }).extend({
   gmNotes: z.string().optional(),
   /** Effetti temporanei visibili all'utente (M7). Il server lo manda sempre, anche vuoto. */
   effects: z.array(EffectViewSchema).optional(),
@@ -202,6 +202,7 @@ export function projectToken(token: Token, viewer: Actor): TokenView {
     // Forma e numero si vedono da tutti (vedi `TokenViewSchema`): sono nel modello, vanno copiati qui.
     ...(token.shape !== undefined ? { shape: token.shape } : {}),
     ...(token.number != null ? { number: token.number } : {}),
+    ...(token.speed !== undefined ? { speed: token.speed } : {}),
   };
   if (isGm(viewer)) {
     view.gmNotes = token.gmNotes;
@@ -263,6 +264,8 @@ export function projectCombat(
         initiative: p.initiative,
         hidden: p.hidden,
         hideInitiative: p.hideInitiative,
+        ...(p.moved !== undefined ? { moved: p.moved } : {}),
+        ...(p.dashed ? { dashed: true } : {}),
       });
       continue;
     }
@@ -273,6 +276,8 @@ export function projectCombat(
       tokenId: p.tokenId,
       name: token ? token.name : (p.name as string),
       initiative: p.hideInitiative ? null : p.initiative,
+      ...(p.moved !== undefined ? { moved: p.moved } : {}),
+      ...(p.dashed ? { dashed: true } : {}),
     });
   }
   const turnVisible = combat.turnId !== null && participants.some((p) => p.id === combat.turnId);
@@ -299,6 +304,7 @@ export function projectScene(scene: Scene, viewer: Actor, fog: Fog | null): Scen
     height: scene.height,
     grid: { ...scene.grid },
     scale: { ...scene.scale },
+    ...(scene.difficult ? { difficult: [...scene.difficult] } : {}),
   };
 }
 

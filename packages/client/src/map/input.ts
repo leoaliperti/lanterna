@@ -28,7 +28,7 @@ export function bindCanvasInput(canvas: HTMLElement, controller: MapController):
   const wheel = (e: WheelEvent) => {
     e.preventDefault();
     const p = local(e);
-    controller.wheel(p.x, p.y, e.deltaY, e.deltaMode, e.ctrlKey);
+    controller.wheel(p.x, p.y, e.deltaX, e.deltaY, e.deltaMode, e.ctrlKey);
   };
   const keydown = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;

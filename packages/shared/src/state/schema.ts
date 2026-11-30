@@ -72,10 +72,19 @@ export const SceneSchema = z.strictObject({
   height: sceneSize,
   grid: GridSchema,
   scale: ScaleSchema,
+  /**
+   * Facoltativo: terreno difficile, celle della griglia come coppie piatte (colonna, riga). Costa il doppio nel
+   * movimento in combattimento. Assente = nessun terreno difficile.
+   */
+  difficult: z
+    .array(z.number().int().min(0).max(LIMITS.sceneMaxSize))
+    .max(2 * LIMITS.maxTerrainCells)
+    .refine((a) => a.length % 2 === 0, { message: "celle a coppie" })
+    .optional(),
 });
 export type Scene = z.infer<typeof SceneSchema>;
 
-export const TokenKindSchema = z.enum(["pc", "monster", "object"]);
+export const TokenKindSchema = z.enum(["pc", "npc", "monster", "object"]);
 export type TokenKind = z.infer<typeof TokenKindSchema>;
 
 /** Forma del token sulla mappa (solo varietà visiva; la vita e le regole restano uguali). */
@@ -155,6 +164,10 @@ export const TokenSchema = z.strictObject({
   shape: TokenShapeSchema.optional(),
   /** Facoltativo: numero sul token (assente o null = nessuno). */
   number: TokenNumberSchema.nullable().optional(),
+  /** Facoltativo: velocità in piedi (dalla scheda, la copia il GM). Limite di movimento in combattimento. */
+  speed: z.number().min(0).max(500).optional(),
+  /** Facoltativo: PF prima che la condizione "Morto" li azzerasse (per ripristinarli). Solo GM e proprietario, come la vita. */
+  deathHp: z.number().int().min(0).optional(),
 });
 export type Token = z.infer<typeof TokenSchema>;
 

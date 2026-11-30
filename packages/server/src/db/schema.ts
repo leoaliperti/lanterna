@@ -341,7 +341,7 @@ export const characterSheet = sqliteTable(
     campaignId: text("campaign_id")
       .notNull()
       .references(() => campaign.id, { onDelete: "cascade" }),
-    kind: text("kind").$type<"pc" | "monster">().notNull(),
+    kind: text("kind").$type<"pc" | "npc" | "monster">().notNull(),
     ownerUserId: text("owner_user_id").references(() => user.id, { onDelete: "set null" }),
     tokenId: text("token_id"),
     name: text("name").notNull(),
@@ -366,7 +366,7 @@ export const libraryItem = sqliteTable(
     id: text("id").primaryKey(),
     campaignId: text("campaign_id").references(() => campaign.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
-    kind: text("kind").$type<"pc" | "monster" | "object">().notNull(),
+    kind: text("kind").$type<"pc" | "npc" | "monster" | "object">().notNull(),
     data: text("data").notNull(),
     ...timestamps,
   },

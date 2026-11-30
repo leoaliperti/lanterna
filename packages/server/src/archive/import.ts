@@ -88,7 +88,7 @@ export interface StagedArchive {
   props: z.infer<typeof PropSchema>[];
   combats: z.infer<typeof CombatSchema>[];
   groups: z.infer<typeof GroupSchema>[];
-  sheets: { kind: "pc" | "monster"; ownerRef: string | null; tokenId: string | null; doc: SheetDoc }[];
+  sheets: { kind: "pc" | "npc" | "monster"; ownerRef: string | null; tokenId: string | null; doc: SheetDoc }[];
   content: z.infer<typeof ContentItemSchema>[];
   library: z.infer<typeof ArchiveLibraryItemSchema>[];
   chat: ChatLogEntry[] | null;

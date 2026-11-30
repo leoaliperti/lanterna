@@ -467,18 +467,14 @@ export class Hub {
   // -------------------------------------------------------------------------
 
   /**
-   * Tiro dell'iniziativa: solo il GM. L'esito lo decide il server (`this.rng`, `crypto.randomInt` in
-   * produzione): d20 + bonus, con vantaggio/svantaggio. I valori entrano nello stato con un solo comando
-   * `combat.setInitiative` (un'unica azione annullabile), che passa dal riduttore come ogni altro.
+   * Tiro dell'iniziativa. Il GM tira per chiunque; il giocatore solo per i propri token che non hanno ancora
+   * un'iniziativa (lo decide il riduttore: `combat.setInitiative`). L'esito lo decide il server (`this.rng`,
+   * `crypto.randomInt` in produzione): d20 + bonus, con vantaggio/svantaggio. I valori entrano nello stato con
+   * un solo comando `combat.setInitiative` (un'unica azione annullabile), che passa dal riduttore come ogni altro.
    */
   initiativeRoll(peer: Peer, msg: InitiativeRollRequest): Promise<void> {
     const room = this.roomOf(peer, msg.requestId);
     if (!room) return Promise.resolve();
-    // Il permesso si controlla prima di guardare lo stato (e prima di consumare il limite).
-    if (!isGm(peer.actor!)) {
-      peer.send(errorMessage(msg.requestId, "FORBIDDEN", "azione riservata al GM"));
-      return Promise.resolve();
-    }
     if (!this.limitsOf(peer.userId).roll.take()) {
       peer.send(errorMessage(msg.requestId, "RATE_LIMITED", "troppi tiri, riprova tra poco"));
       return Promise.resolve();

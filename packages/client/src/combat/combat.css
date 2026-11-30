@@ -132,3 +132,10 @@
   margin: 2px 0 0;
   padding-left: 16px;
 }
+
+/* Registro: scorre come la chat, con le voci più recenti in fondo. */
+.c-log__scroll {
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+  padding-right: 4px;
+}

@@ -169,6 +169,8 @@ export interface TokenSyncUpdate {
   patch: {
     health: { current: number; max: number; temp: number };
     conditions: Array<{ id: string; name: string }>;
+    /** Velocità in piedi, dalla scheda: il limite di movimento in combattimento. */
+    speed: number;
   };
 }
 
@@ -193,12 +195,16 @@ export function planTokenSync(sheets: readonly SheetSummary[], tokens: readonly 
     const health = { current: Math.min(max, s.hp.current), max, temp: Math.min(cap, s.hp.temp) };
     const keep = token.conditions.filter((c) => !ENGINE_CONDITIONS.has(c.id));
     const fromSheet = s.conditions.map((id) => ({ id, name: CONDITION_LABELS[id as keyof typeof CONDITION_LABELS] ?? id }));
-    const conditions = [...keep, ...fromSheet].slice(0, LIMITS.maxConditions);
+    // Tre fallimenti ai tiri contro la morte: il personaggio è morto, anche sul token.
+    const dead = s.dead ? [{ id: "dead", name: "Morto" }] : [];
+    const conditions = [...keep, ...fromSheet, ...dead.filter((d) => !fromSheet.some((f) => f.id === d.id))].slice(0, LIMITS.maxConditions);
     const sameHealth =
       token.health !== null && token.health.current === health.current && token.health.max === health.max && token.health.temp === health.temp;
+    const speed = s.speed;
+    const sameSpeed = token.speed === speed;
     const sameConditions = token.conditions.length === conditions.length && token.conditions.every((c, i) => c.id === conditions[i]?.id && c.name === conditions[i]?.name);
-    if (sameHealth && sameConditions) continue;
-    updates.push({ tokenId: token.id, patch: { health, conditions } });
+    if (sameHealth && sameConditions && sameSpeed) continue;
+    updates.push({ tokenId: token.id, patch: { health, conditions, speed } });
   }
   return updates;
 }

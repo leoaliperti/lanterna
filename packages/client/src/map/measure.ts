@@ -1,4 +1,4 @@
-import { CONE_ANGLE_DEG, type Shape, type ShownShape } from "@lanterna/shared";
+import { ARROW_PATH_MAX, CONE_ANGLE_DEG, arrowPoints, type Shape, type ShownShape } from "@lanterna/shared";
 import { distanceInUnits, formatDistance } from "./geometry";
 import type { GameScale, Point, RulerMode } from "./types";
 
@@ -52,11 +52,77 @@ export function measureShape(tool: MeasureTool, a: Point, b: Point, cellSize: nu
   }
 }
 
-/** Testo della misura nelle unita' di gioco della scena (es. "Cono 30 piedi"). Vuoto per freccia e ping. */
+/* ---------- reticolo: punti agganciati alle celle ---------- */
+
+/**
+ * Punto del reticolo di misura: il centro o un angolo di una cella (mai il punto medio di un lato).
+ * Cerchi, coni e linee iniziano e finiscono qui.
+ */
+export function snapToCellNode(p: Point, cell: number, origin: Point): Point {
+  const u = (p.x - origin.x) / cell;
+  const v = (p.y - origin.y) / cell;
+  const corner = { x: Math.round(u), y: Math.round(v) };
+  const center = { x: Math.floor(u) + 0.5, y: Math.floor(v) + 0.5 };
+  const d = (c: Point) => (c.x - u) ** 2 + (c.y - v) ** 2;
+  const best = d(corner) <= d(center) ? corner : center;
+  return { x: origin.x + best.x * cell, y: origin.y + best.y * cell };
+}
+
+/** Centro della cella che contiene il punto (la freccia segue le celle). */
+export function cellCenterOf(p: Point, cell: number, origin: Point): Point {
+  return {
+    x: origin.x + (Math.floor((p.x - origin.x) / cell) + 0.5) * cell,
+    y: origin.y + (Math.floor((p.y - origin.y) / cell) + 0.5) * cell
+  };
+}
+
+/**
+ * Prolunga il percorso di centri di cella fino a `to` (anch'esso centro di cella), passo dopo passo in
+ * orizzontale, verticale o diagonale: una freccia lenta e una veloce danno lo stesso percorso.
+ */
+export function extendPath(path: readonly Point[], to: Point, cell: number): Point[] {
+  const out = [...path];
+  let cur = out[out.length - 1];
+  if (!cur) return [to];
+  while (out.length < ARROW_PATH_MAX && (Math.abs(to.x - cur.x) > 1e-6 || Math.abs(to.y - cur.y) > 1e-6)) {
+    const sx = Math.sign(Math.round((to.x - cur.x) / cell));
+    const sy = Math.sign(Math.round((to.y - cur.y) / cell));
+    cur = { x: cur.x + sx * cell, y: cur.y + sy * cell };
+    out.push(cur);
+  }
+  return out;
+}
+
+/** Freccia lungo un percorso (`null` se il percorso non ha ancora un passo). */
+export function arrowShape(path: readonly Point[]): Shape | null {
+  const a = path[0];
+  const b = path[path.length - 1];
+  if (!a || !b || path.length < 2) return null;
+  return { kind: "arrow", x1: a.x, y1: a.y, x2: b.x, y2: b.y, path: [...path] };
+}
+
+/**
+ * Lunghezza di un percorso di celle in unita' di gioco: un passo in linea o di lato vale una cella, in diagonale
+ * una cella e mezza (regola della casa per le diagonali).
+ */
+export function pathUnits(path: readonly Point[], cell: number, unitsPerCell: number): number {
+  let cells = 0;
+  for (let i = 0; i < path.length - 1; i++) {
+    const dx = Math.round(Math.abs(path[i + 1]!.x - path[i]!.x) / cell);
+    const dy = Math.round(Math.abs(path[i + 1]!.y - path[i]!.y) / cell);
+    if (dx === 0 && dy === 0) continue;
+    cells += dx > 0 && dy > 0 ? 1.5 : 1;
+  }
+  return cells * unitsPerCell;
+}
+
+/** Testo della misura nelle unita' di gioco della scena (es. "Cono 30 piedi"). Vuoto per il ping. */
 export function measureLabel(shape: Shape, cellSize: number, scale: GameScale, rulerMode: RulerMode = "euclidean"): string {
   const unit = scale.unitLabel;
   const units = (px: number) => formatDistance((px / cellSize) * scale.unitsPerCell, unit);
   switch (shape.kind) {
+    case "arrow":
+      return shape.path ? `Percorso ${formatDistance(pathUnits(arrowPoints(shape), cellSize, scale.unitsPerCell), unit)}` : "";
     case "ruler": {
       let total = 0;
       for (let i = 0; i < shape.points.length - 1; i++) total += distanceInUnits(shape.points[i]!, shape.points[i + 1]!, cellSize, scale, rulerMode);

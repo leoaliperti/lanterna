@@ -5,6 +5,7 @@ import { Alert, Button, Picker, SegmentedControl, Toggle } from "../ui";
 import { useCommands } from "../realtime/RealtimeProvider";
 import { fogAllCommand, fogTarget, revealedCount, geometryOf, describeTarget } from "../fog/fogLogic";
 import { fogOfScene } from "./adapter";
+import { terrainCommands } from "../map/terrain";
 import { validTargets, type FogControls } from "./fogControls";
 import { TargetChips } from "./TargetChips";
 
@@ -44,6 +45,34 @@ export function FogPanel({ view, scene, controls }: FogPanelProps) {
     }
   };
 
+  const terrain = (
+    <section className="a-panel__section" aria-label="Terreno difficile">
+      <h3 className="t-headline">Terreno difficile</h3>
+      <p className="t-footnote a-muted">
+        Dipingi le zone con lo strumento Terreno sopra la mappa (Aggiungi o Togli). Ogni cella costa il doppio nel movimento in combattimento. Non serve la nebbia.
+      </p>
+      <Button
+        size="sm"
+        variant="gray"
+        disabled={busy || !scene.difficult?.length}
+        onClick={() => {
+          setBusy(true);
+          void (async () => {
+            try {
+              for (const cmd of terrainCommands(scene.id, scene.difficult ?? [], false)) {
+                if (!(await run(cmd))) return;
+              }
+            } finally {
+              setBusy(false);
+            }
+          })();
+        }}
+      >
+        Togli tutto il terreno
+      </Button>
+    </section>
+  );
+
   const walls = (
     <section className="a-panel__section" aria-label="Muri e porte">
       <h3 className="t-headline">Muri e porte</h3>
@@ -78,7 +107,9 @@ export function FogPanel({ view, scene, controls }: FogPanelProps) {
             Attiva la nebbia
           </Button>
         </section>
-        {walls}
+        {terrain}
+        {terrain}
+      {walls}
       </div>
     );
   }

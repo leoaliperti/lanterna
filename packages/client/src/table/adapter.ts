@@ -13,7 +13,7 @@ import { conditionSymbol } from "./conditions";
 /** Immagine trasparente 1x1: il canvas vuole sempre uno sfondo, una scena senza mappa ha solo la griglia. */
 export const BLANK_BACKGROUND_URL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
-const KIND_MAP: Record<TokenView["kind"], MapTokenKind> = { pc: "character", monster: "monster", object: "object" };
+const KIND_MAP: Record<TokenView["kind"], MapTokenKind> = { pc: "character", npc: "npc", monster: "monster", object: "object" };
 
 function hash(text: string): number {
   let h = 2166136261;
@@ -36,7 +36,7 @@ function hslToHex(h: number, s: number, l: number): string {
   return `#${f(0)}${f(8)}${f(4)}`;
 }
 
-const KIND_HUE: Record<TokenView["kind"], number> = { pc: 212, monster: 4, object: 38 };
+const KIND_HUE: Record<TokenView["kind"], number> = { pc: 212, npc: 130, monster: 4, object: 38 };
 
 /** Colore di riempimento di un token senza immagine: dal tipo, con una variazione stabile dall'id. */
 export function tokenColor(token: Pick<TokenView, "id" | "kind">): string {
@@ -170,6 +170,7 @@ export function toMapScene(view: CampaignView, scene: SceneView, extras: MapScen
     scale: { unitsPerCell: scene.scale.unitsPerCell, unitLabel: scene.scale.unit },
     tokens: tokensOfScene(view, scene.id).map((t) => toMapToken(t, turnTokenId)),
     objects: toMapProps(view.props, scene.id),
+    ...(scene.difficult ? { difficult: scene.difficult } : {}),
     role: view.viewer.role === "admin" ? "gm" : "player",
     movableTokenIds: movableIds(view, scene.id)
   };

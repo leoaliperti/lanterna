@@ -18,7 +18,8 @@ export interface SheetProps {
   /** Elemento che riceve il focus all'apertura (default: il primo controllo, di solito "Fine"). */
   initialFocus?: RefObject<HTMLElement | null>;
   /**
-   * "Fine" in alto: di norma chiude; con un form, salva e chiude (il form decide se può chiudersi).
+   * "Fine" in alto: con `onDone` lo esegue; altrimenti, se la finestra contiene un form, lo invia
+   * (salva e chiude solo se il salvataggio riesce, come "Applica"); senza form chiude.
    * Esc e il click sullo sfondo restano "chiudi senza salvare".
    */
   onDone?: () => void;
@@ -35,12 +36,20 @@ export function Sheet({ open, onOpenChange, title, showTitle = true, children, c
   const panel = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const drag = useRef<{ startY: number; base: number; samples: Sample[]; id: number } | null>(null);
+  const body = useRef<HTMLDivElement>(null);
 
   useScrollLock(open);
   useEscape(open, () => onOpenChange(false));
   useFocusTrap(panel, open && mounted, initialFocus);
 
   if (!mounted) return null;
+
+  const done = () => {
+    if (onDone) return onDone();
+    const form = body.current?.querySelector("form");
+    if (form) form.requestSubmit();
+    else onOpenChange(false);
+  };
 
   const currentOffset = () => {
     const el = panel.current;
@@ -124,12 +133,12 @@ export function Sheet({ open, onOpenChange, title, showTitle = true, children, c
             <span className="l-sheet__handle" aria-hidden="true" />
             <div className="l-sheet__header">
               <h2 id={titleId} className={cx("l-sheet__title", !showTitle && "l-sr-only")}>{title}</h2>
-              <Button variant="plain" size="sm" onClick={() => (onDone ? onDone() : onOpenChange(false))} onPointerDown={(e) => e.stopPropagation()}>
+              <Button variant="plain" size="sm" onClick={done} onPointerDown={(e) => e.stopPropagation()}>
                 Fine
               </Button>
             </div>
           </div>
-          <div className="l-sheet__body">{children}</div>
+          <div ref={body} className="l-sheet__body">{children}</div>
         </div>
       </div>
     </Portal>

@@ -6,7 +6,7 @@ import type { SheetRoller } from "./useSheetRoll";
 
 export interface SectionProps {
   doc: SheetDoc;
-  kind: "pc" | "monster";
+  kind: "pc" | "npc" | "monster";
   derived: DerivedSheet;
   change: (fn: (d: SheetDoc) => SheetDoc) => void;
   roller: SheetRoller;

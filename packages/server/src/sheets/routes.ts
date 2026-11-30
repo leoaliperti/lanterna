@@ -134,7 +134,7 @@ export async function sheetRoutes(app: FastifyInstance, hub: Hub) {
           type: "object",
           additionalProperties: false,
           required: ["kind", "doc"],
-          properties: { kind: { type: "string", enum: ["pc", "monster"] }, doc: { type: "object" }, ownerUserId: nullableId, tokenId: nullableId },
+          properties: { kind: { type: "string", enum: ["pc", "npc", "monster"] }, doc: { type: "object" }, ownerUserId: nullableId, tokenId: nullableId },
         },
       },
     },
@@ -157,7 +157,7 @@ export async function sheetRoutes(app: FastifyInstance, hub: Hub) {
       if (!parsed.ok) return invalid(reply, parsed.issues);
 
       const ownerUserId = viewer.isGm ? (body.ownerUserId ?? null) : viewer.userId;
-      if (body.kind === "monster" && ownerUserId) return invalid(reply, [{ path: "ownerUserId", message: "Un mostro non ha un proprietario" }]);
+      if (body.kind !== "pc" && ownerUserId) return invalid(reply, [{ path: "ownerUserId", message: "Un PNG o un mostro non ha un proprietario" }]);
       if (ownerUserId && viewer.isGm && !(await ownerOk(campaignId, ownerUserId))) {
         return invalid(reply, [{ path: "ownerUserId", message: "Il proprietario deve essere un giocatore della campagna" }]);
       }
