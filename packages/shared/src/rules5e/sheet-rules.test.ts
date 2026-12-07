@@ -13,7 +13,7 @@ describe("competenze nelle abilità: solo sì o no", () => {
     expect(skillProficiency(undefined)).toBe("none");
     expect(skillProficiency("proficient")).toBe("proficient");
     expect(skillProficiency("half")).toBe("proficient");
-    expect(skillProficiency("expertise")).toBe("proficient");
+    expect(skillProficiency("expertise")).toBe("expertise");
   });
 });
 

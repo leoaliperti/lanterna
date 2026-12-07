@@ -1,8 +1,13 @@
 import {
   CONDITIONS,
+  DAMAGE_TYPES,
+  EMPTY_DAMAGE_RESPONSE,
   LIMITS,
+  SPELL_SCHOOLS,
   engineSheet,
   rollFor,
+  type DamageResponse,
+  type DamageType,
   type Ability,
   type CharacterSheet,
   type Proficiency,
@@ -55,14 +60,60 @@ export const PROFICIENCY_LABEL: Record<Proficiency, string> = {
   none: "Nessuna",
   half: "Competenza",
   proficient: "Competenza",
-  expertise: "Competenza"
+  expertise: "Esperto"
 };
 
-/** Abilità: solo sì o no (le regole non hanno gradi intermedi). */
-export const SKILL_PROFICIENCY_OPTIONS: ReadonlyArray<{ value: Proficiency; label: string }> = [
-  { value: "none", label: "Nessuna" },
-  { value: "proficient", label: "Competenza" }
-];
+/** Tipi di danno (regole 5e 2024), in italiano. */
+export const DAMAGE_LABEL: Record<DamageType, string> = {
+  acid: "Acido",
+  bludgeoning: "Contundente",
+  cold: "Freddo",
+  fire: "Fuoco",
+  force: "Forza",
+  lightning: "Fulmine",
+  necrotic: "Necrotico",
+  piercing: "Perforante",
+  poison: "Veleno",
+  psychic: "Psichico",
+  radiant: "Radiante",
+  slashing: "Tagliente",
+  thunder: "Tuonante"
+};
+
+export const DAMAGE_OPTIONS: ReadonlyArray<{ value: DamageType; label: string }> = DAMAGE_TYPES.map((t) => ({ value: t, label: DAMAGE_LABEL[t] }));
+
+/** Testo del danno di un attacco o di un colpo: "Fuoco", "Contundente magico"... */
+export function damageLabelOf(type: DamageType | "", magical: boolean): string {
+  if (!type) return "";
+  const physical = type === "bludgeoning" || type === "piercing" || type === "slashing";
+  return physical ? `${DAMAGE_LABEL[type]} ${magical ? "magico" : "non magico"}` : DAMAGE_LABEL[type];
+}
+
+export const SCHOOL_LABEL: Record<(typeof SPELL_SCHOOLS)[number], string> = {
+  abjuration: "Abiurazione",
+  conjuration: "Evocazione",
+  divination: "Divinazione",
+  enchantment: "Ammaliamento",
+  evocation: "Invocazione",
+  illusion: "Illusione",
+  necromancy: "Necromanzia",
+  transmutation: "Trasmutazione"
+};
+
+export const AREA_LABEL = {
+  none: "Nessuna",
+  cone: "Cono",
+  cube: "Cubo",
+  cylinder: "Cilindro",
+  emanation: "Emanazione",
+  line: "Linea",
+  sphere: "Sfera",
+  wall: "Muro"
+} as const;
+
+export const RESOLUTION_LABEL = { none: "Nessuna", attack: "Tiro per colpire", save: "Tiro salvezza" } as const;
+export const WEAPON_CATEGORY_LABEL = { simple: "Semplice", martial: "Marziale" } as const;
+export const WEAPON_KIND_LABEL = { melee: "Da mischia", ranged: "A distanza" } as const;
 
 export const SIZE_LABEL = {
   tiny: "Minuscola",
@@ -171,6 +222,8 @@ export interface TokenSyncUpdate {
     conditions: Array<{ id: string; name: string }>;
     /** Velocità in piedi, dalla scheda: il limite di movimento in combattimento. */
     speed: number;
+    /** Resistenze, immunità e vulnerabilità: il server le usa quando il GM applica danno al token. */
+    damageResponse?: DamageResponse;
   };
 }
 
@@ -203,8 +256,9 @@ export function planTokenSync(sheets: readonly SheetSummary[], tokens: readonly 
     const speed = s.speed;
     const sameSpeed = token.speed === speed;
     const sameConditions = token.conditions.length === conditions.length && token.conditions.every((c, i) => c.id === conditions[i]?.id && c.name === conditions[i]?.name);
-    if (sameHealth && sameConditions && sameSpeed) continue;
-    updates.push({ tokenId: token.id, patch: { health, conditions, speed } });
+    const sameDamage = JSON.stringify(token.damageResponse ?? EMPTY_DAMAGE_RESPONSE) === JSON.stringify(s.damageResponse);
+    if (sameHealth && sameConditions && sameSpeed && sameDamage) continue;
+    updates.push({ tokenId: token.id, patch: { health, conditions, speed, ...(sameDamage ? {} : { damageResponse: s.damageResponse }) } });
   }
   return updates;
 }

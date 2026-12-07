@@ -5,6 +5,8 @@ import { useCommands } from "../realtime/RealtimeProvider";
 import { CONDITION_LIST } from "../table/conditions";
 import { emptyEffectDraft, hasEffectErrors, validateEffectDraft } from "./effectsLogic";
 import { ACTION_LABELS, applyCommand, describeAction, groupAction, type ActionDraft, type ActionKind } from "./selectionLogic";
+import { DAMAGE_OPTIONS } from "../sheets/sheetLogic";
+import { isPhysicalDamage } from "@lanterna/shared";
 import "./combat.css";
 
 export interface ActionRequest {
@@ -33,11 +35,14 @@ function initialDraft(kind: ActionKind, inCombat: boolean, conditionId?: string)
     removeCondition: false,
     effect: emptyEffectDraft(inCombat ? "rounds" : "minutes", conditionId ?? null),
     dx: "0",
-    dy: "0"
+    dy: "0",
+    damageType: "",
+    magical: false
   };
 }
 
 const NO_CONDITION = "__none__";
+const NO_DAMAGE_TYPE = "__none__";
 
 /** Il primo token è in un combattimento della sua scena (la durata dell'effetto si conta in round). */
 export function isInCombat(view: CampaignView, tokenIds: readonly string[]): boolean {
@@ -119,6 +124,20 @@ export function ActionSheet({ view, cellSize, request, onClose }: ActionSheetPro
           />
         ) : null}
         {kind === "damage" ? <Toggle label="Colpo critico" checked={draft.critical} onCheckedChange={(v) => set("critical", v)} /> : null}
+        {kind === "damage" ? (
+          <div className="a-field-group">
+            <span className="t-footnote a-muted">Tipo di danno</span>
+            <Picker
+              label="Tipo di danno"
+              options={[{ value: NO_DAMAGE_TYPE, label: "Nessuno" }, ...DAMAGE_OPTIONS.map((o) => ({ value: o.value as string, label: o.label }))]}
+              value={draft.damageType || NO_DAMAGE_TYPE}
+              onValueChange={(v) => set("damageType", v === NO_DAMAGE_TYPE ? "" : (v as ActionDraft["damageType"]))}
+            />
+          </div>
+        ) : null}
+        {kind === "damage" && draft.damageType && isPhysicalDamage(draft.damageType) ? (
+          <Toggle label="Attacco magico" checked={draft.magical === true} onCheckedChange={(v) => set("magical", v)} />
+        ) : null}
         {kind === "damage" ? <p className="t-caption1 a-muted c-hint">Il danno scala prima i PF temporanei. Chi non ha la barra della vita non cambia.</p> : null}
 
         {kind === "condition" ? (

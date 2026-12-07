@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DamageResponseSchema } from "../rules5e/damage.js";
 import { CombatSchema, EffectsSchema, GroupSchema, type Combat } from "./combat.js";
 import { FogSchema, type Fog } from "./fog.js";
 import { IdSchema, LIMITS } from "./limits.js";
@@ -168,6 +169,11 @@ export const TokenSchema = z.strictObject({
   speed: z.number().min(0).max(500).optional(),
   /** Facoltativo: PF prima che la condizione "Morto" li azzerasse (per ripristinarli). Solo GM e proprietario, come la vita. */
   deathHp: z.number().int().min(0).optional(),
+  /**
+   * Facoltativo: resistenze, immunita e vulnerabilita del personaggio collegato (copiate dalla scheda dal GM).
+   * Il server le usa per il danno; ai giocatori non arrivano (vedi `projectToken`).
+   */
+  damageResponse: DamageResponseSchema.optional(),
 });
 export type Token = z.infer<typeof TokenSchema>;
 

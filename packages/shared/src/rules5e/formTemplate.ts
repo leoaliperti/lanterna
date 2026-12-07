@@ -13,6 +13,7 @@ import { z } from "zod";
 import { ABILITIES, SKILLS, attackBonus, type Ability, type Skill } from "./abilities.js";
 import { deriveDoc, sheetDocSchema, type SheetDoc } from "./doc.js";
 import { skillProficiency } from "./sheet.js";
+import { isDamageType } from "./damage.js";
 
 export type FormValue = string | number | boolean;
 
@@ -93,7 +94,7 @@ for (const a of ABILITIES as readonly Ability[]) {
 for (const s of SKILLS as readonly Skill[]) {
   add(`${s}.prof`, {
     kind: "bool",
-    read: (d) => skillProficiency(d.sheet.skills[s]) === "proficient",
+    read: (d) => skillProficiency(d.sheet.skills[s]) !== "none",
     write: (d, v) => setSheet(d, { skills: { ...d.sheet.skills, [s]: v ? "proficient" : "none" } }),
   });
   add(`${s}.bonus`, { kind: "number", read: (_d, der) => der.skills[s].bonus });
@@ -163,7 +164,7 @@ for (let i = 0; i < ATTACK_SLOTS; i++) {
     },
   });
   add(`attack.${i}.damage`, text((d) => at(d)?.damage ?? "", (d, v) => setAt(d, { damage: v })));
-  add(`attack.${i}.type`, text((d) => at(d)?.damageType ?? "", (d, v) => setAt(d, { damageType: v })));
+  add(`attack.${i}.type`, text((d) => at(d)?.damageType ?? "", (d, v) => setAt(d, { damageType: isDamageType(v) ? v : "" })));
 }
 
 /** Ids di tutte le sorgenti del registro (il GM ne sceglie una per campo). */

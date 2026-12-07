@@ -23,6 +23,7 @@ import type { Actor, CampaignState, Scene, Token } from "./schema.js";
 import { MemberSchema, RoleSchema, SceneSchema, TokenSchema, fogOf } from "./schema.js";
 import { PropViewSchema, propHalfExtent, type Prop, type PropView } from "./props.js";
 import { clipSegmentToMask, type Wall } from "./walls.js";
+import { DamageResponseSchema } from "../rules5e/damage.js";
 
 /**
  * Proiezioni per utente. Regole:
@@ -41,8 +42,10 @@ import { clipSegmentToMask, type Wall } from "./walls.js";
  * aggiunto al modello non arriva ai giocatori finché non lo si aggiunge qui.
  */
 
-export const TokenViewSchema = TokenSchema.omit({ gmNotes: true, effects: true, faction: true, deathHp: true }).extend({
+export const TokenViewSchema = TokenSchema.omit({ gmNotes: true, effects: true, faction: true, deathHp: true, damageResponse: true }).extend({
   gmNotes: z.string().optional(),
+  /** Resistenze del personaggio collegato: solo GM (vedi `projectToken`). */
+  damageResponse: DamageResponseSchema.optional(),
   /** Effetti temporanei visibili all'utente (M7). Il server lo manda sempre, anche vuoto. */
   effects: z.array(EffectViewSchema).optional(),
   /** Fazione (M7): solo GM. */
@@ -207,6 +210,7 @@ export function projectToken(token: Token, viewer: Actor): TokenView {
   if (isGm(viewer)) {
     view.gmNotes = token.gmNotes;
     view.faction = token.faction ?? null;
+    if (token.damageResponse) view.damageResponse = token.damageResponse;
   }
   return view;
 }
