@@ -158,7 +158,7 @@ describe("esportazione", { timeout: 60_000 }, () => {
     expect(names.filter((n) => n.startsWith("assets/") && n !== "assets.json")).toHaveLength(2);
     const manifest = JSON.parse(strFromU8(files["manifest.json"]!)) as Record<string, unknown> & { counts: Record<string, number> };
     expect(manifest.format).toBe("lanterna-campaign");
-    expect(manifest.formatVersion).toBe(3);
+    expect(manifest.formatVersion).toBe(4);
     expect(manifest.includesChat).toBe(true);
     expect(typeof manifest.appVersion).toBe("string");
     expect(Number.isNaN(Date.parse(String(manifest.exportedAt)))).toBe(false);
@@ -613,6 +613,26 @@ describe("importazione: archivi malevoli", { timeout: 90_000 }, () => {
     const res = await ctx.app.inject({ method: "POST", url: "/campaigns/import", headers: { ...f.headers, cookie: t.gm.cookie, origin: "https://altro.example" }, payload: f.payload });
     expect(res.statusCode).toBe(403);
   });
+  it("luce dipinta: archivio v3 senza luci si importa; luci non valide rifiutate", async () => {
+    const env = { RATE_LIMIT_UPLOAD_MAX: "1000" };
+    const { t } = await setupEmpty(env);
+    const doc = await PDFDocument.create();
+    doc.addPage([300, 400]);
+    const goodPdf = Buffer.from(await doc.save());
+    const tpl = { name: "Scheda", pages: 1, fields: [] };
+    // Archivio della versione 3 (con modulo, senza luci) e luci malevole.
+    const v3 = await importZip(t.gm.cookie, buildZip({ ...emptyDocs(), "form.json": tpl, "form.pdf": goodPdf }, { manifest: { formatVersion: 3 } }));
+    expect(v3.statusCode, v3.body).toBe(201);
+    const sc = scene("s1");
+    const layer = { sceneId: "s1", geometry: { cellSize: 70, offsetX: 0, offsetY: 0 }, dim: [0, 0, 2], dark: [1, 3, 4] };
+    const withLight = await importZip(t.gm.cookie, buildZip({ ...emptyDocs(), "scenes.json": [sc], "lights.json": [layer] }));
+    expect(withLight.statusCode, withLight.body).toBe(201);
+    await rejects(env, buildZip({ ...emptyDocs(), "scenes.json": [sc], "lights.json": [{ ...layer, sceneId: "inesistente" }] }), 400);
+    await rejects(env, buildZip({ ...emptyDocs(), "scenes.json": [sc], "lights.json": [layer, layer] }), 400);
+    await rejects(env, buildZip({ ...emptyDocs(), "scenes.json": [sc], "lights.json": [{ ...layer, extra: 1 }] }), 400, /lights\.json/);
+    await rejects(env, buildZip({ ...emptyDocs(), "scenes.json": [sc], "lights.json": [{ ...layer, dim: [0, 0, 3], dark: [0, 2, 4] }] }), 400, /lights\.json/);
+  });
+
   it("modulo PDF del GM: archivio vecchio senza form si importa; PDF non valido, incompleto o incoerente rifiutato", async () => {
     const { t } = await setupEmpty();
     const doc = await PDFDocument.create();
@@ -646,6 +666,11 @@ describe("importazione: luci e modulo PDF del GM", { timeout: 60_000 }, () => {
   it("round-trip: luce ambientale della scena e PDF con campi, senza id utente", async () => {
     const { t, gm } = await richCampaign();
     await ok(gm, { type: "fog.setLighting", sceneId: MAIN, lighting: "dark" });
+    await ok(gm, { type: "light.paint", sceneId: MAIN, shape: { kind: "rect", x: 0, y: 0, width: 300, height: 200 }, level: "dim" });
+    await ok(gm, { type: "light.paint", sceneId: MAIN, shape: { kind: "rect", x: 300, y: 0, width: 200, height: 200 }, level: "dark" });
+    const originalLights = ctx.app.realtime.stateOf(t.campaignId)!.state.lights!;
+    expect(originalLights).toHaveLength(1);
+    expect(originalLights[0]!.dim.length).toBeGreaterThan(0);
     const pdfDoc = await PDFDocument.create();
     pdfDoc.addPage([300, 400]);
     pdfDoc.addPage([300, 400]);
@@ -675,6 +700,16 @@ describe("importazione: luci e modulo PDF del GM", { timeout: 60_000 }, () => {
     const fog = ctx.app.realtime.stateOf(newId)!.state.fogs!;
     expect(fog.map((f) => f.lighting)).toEqual(ctx.app.realtime.stateOf(t.campaignId)!.state.fogs!.map((f) => f.lighting));
     expect(fog[0]!.lighting).toBe("dark");
+    // Luce dipinta: stesse aree, scena rimappata, nessun id vecchio.
+    const newState = ctx.app.realtime.stateOf(newId)!.state;
+    expect(newState.lights).toHaveLength(1);
+    const { sceneId: oldScene, ...oldLight } = originalLights[0]!;
+    const { sceneId: newScene, ...newLight } = newState.lights![0]!;
+    expect(newLight).toEqual(oldLight);
+    expect(newScene).not.toBe(oldScene);
+    expect(newState.scenes.map((s) => s.id)).toContain(newScene);
+    expect(JSON.parse(strFromU8(files["lights.json"]!))).toEqual(originalLights);
+    expect((JSON.parse(strFromU8(files["manifest.json"]!)) as { counts: { lights: number } }).counts.lights).toBe(1);
     // PDF e campi: stessi byte e stessi campi, file con nome nuovo, leggibile dal GM della nuova campagna.
     const tpl = await rest<{ template: { name: string; pages: number; fields: unknown[] }; hasPdf: boolean }>(t.gm.cookie, "GET", `/campaigns/${newId}/form`);
     expect(tpl.json()).toEqual({ template: { name: "Scheda GM", pages: 2, fields }, hasPdf: true });
@@ -697,5 +732,6 @@ describe("importazione: luci e modulo PDF del GM", { timeout: 60_000 }, () => {
     const files = unzipSync(new Uint8Array((await exportZip(t.gm.cookie, t.campaignId)).rawPayload));
     expect(Object.keys(files)).not.toContain("form.json");
     expect(Object.keys(files)).not.toContain("form.pdf");
+    expect(Object.keys(files)).not.toContain("lights.json");
   });
 });

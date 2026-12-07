@@ -25,6 +25,7 @@ import {
   GroupSchema,
   ImportOptionsSchema,
   LIMITS,
+  LightLayerSchema,
   ManifestSchema,
   PropSchema,
   PROTOCOL_VERSION,
@@ -59,6 +60,7 @@ import {
   fog as fogTable,
   formTemplate,
   libraryItem,
+  lightLayer as lightTable,
   prop as propTable,
   scene as sceneTable,
   token as tokenTable,
@@ -101,6 +103,8 @@ export interface StagedArchive {
   tokens: z.infer<typeof TokenSchema>[];
   fogs: z.infer<typeof FogSchema>[];
   walls: z.infer<typeof WallSchema>[];
+  /** Dalla versione 4; vuoto negli archivi vecchi. */
+  lights: z.infer<typeof LightLayerSchema>[];
   props: z.infer<typeof PropSchema>[];
   /** Dalla versione 3; `null` negli archivi vecchi o senza modulo. */
   form: StagedForm | null;
@@ -115,7 +119,7 @@ export interface StagedArchive {
 }
 
 const JSON_NAMES = new Set<string>(ARCHIVE_JSON_FILES);
-const REQUIRED = ARCHIVE_JSON_FILES.filter((n) => n !== "chat.json" && n !== "props.json" && n !== "form.json" && n !== "manifest.json");
+const REQUIRED = ARCHIVE_JSON_FILES.filter((n) => n !== "chat.json" && n !== "props.json" && n !== "form.json" && n !== "lights.json" && n !== "manifest.json");
 
 function issuesOf(file: string, error: z.ZodError): ArchiveError {
   const details = error.issues.slice(0, 5).map((i) => `${file}: ${i.path.join(".") || "(radice)"}: ${i.message}`);
@@ -230,6 +234,7 @@ export async function stageArchive(zipPath: string, stagingDir: string, config: 
   const walls = parseWith("walls.json", z.array(WallSchema).max(LIMITS.maxWalls), get("walls.json"));
   // Archivi della versione 1: nessun props.json.
   const props = docs.has("props.json") ? parseWith("props.json", z.array(PropSchema).max(LIMITS.maxProps), get("props.json")) : [];
+  const lights = docs.has("lights.json") ? parseWith("lights.json", z.array(LightLayerSchema).max(LIMITS.maxScenes), get("lights.json")) : [];
   // Modulo del GM (versione 3): form.json e form.pdf vanno sempre in coppia.
   if (docs.has("form.json") !== (formPdf !== null)) throw new ArchiveError(400, "Archivio non valido: form.json e form.pdf vanno insieme.");
   let form: StagedForm | null = null;
@@ -294,7 +299,7 @@ export async function stageArchive(zipPath: string, stagingDir: string, config: 
   }
   if (staged.length !== images.size) throw new ArchiveError(400, "Archivio non valido: immagini non elencate in assets.json.");
 
-  return { manifest, campaign, members, scenes, tokens, fogs, walls, props, form, combats, groups, sheets, content, library, chat, images: staged, unpackedBytes: unpacked };
+  return { manifest, campaign, members, scenes, tokens, fogs, walls, lights, props, form, combats, groups, sheets, content, library, chat, images: staged, unpackedBytes: unpacked };
 }
 
 export function countsOf(a: StagedArchive): ArchiveCounts {
@@ -305,6 +310,7 @@ export function countsOf(a: StagedArchive): ArchiveCounts {
     walls: a.walls.length,
     props: a.props.length,
     form: a.form ? 1 : 0,
+    lights: a.lights.length,
     fogs: a.fogs.length,
     combats: a.combats.length,
     groups: a.groups.length,
@@ -475,6 +481,8 @@ export async function commitImport(
   });
   const walls = a.walls.map((w) => ({ ...w, id: need(wallIds, w.id, "muro"), sceneId: need(sceneIds, w.sceneId, "muro") }));
   // Un oggetto la cui immagine non è nell'archivio sarebbe vuoto: si scarta (remapUrl avvisa).
+  const lights = a.lights.map((l) => ({ ...l, sceneId: need(sceneIds, l.sceneId, "luce") }));
+  if (new Set(lights.map((l) => l.sceneId)).size !== lights.length) throw new ArchiveError(400, "lights.json: due livelli di luce per la stessa scena.");
   const props = a.props.flatMap((p) => {
     const imageUrl = remapUrl(p.imageUrl);
     if (imageUrl === null) return [];
@@ -497,6 +505,7 @@ export async function commitImport(
     tokens,
     fogs,
     walls,
+    lights,
     props,
     combats,
     groups,
@@ -619,6 +628,7 @@ export async function commitImport(
       await chunked(state.tokens.map((t, i) => ({ campaignId, id: t.id, sceneId: t.sceneId, sort: i + 1, data: JSON.stringify(t) })), 200, (r) => tx.insert(tokenTable).values(r));
       await chunked((state.fogs ?? []).map((f) => ({ campaignId, sceneId: f.sceneId, data: JSON.stringify(f) })), 100, (r) => tx.insert(fogTable).values(r));
       await chunked((state.walls ?? []).map((w, i) => ({ campaignId, id: w.id, sceneId: w.sceneId, sort: i + 1, data: JSON.stringify(w) })), 200, (r) => tx.insert(wallTable).values(r));
+      await chunked((state.lights ?? []).map((l) => ({ campaignId, sceneId: l.sceneId, data: JSON.stringify(l) })), 100, (r) => tx.insert(lightTable).values(r));
       await chunked((state.props ?? []).map((p, i) => ({ campaignId, id: p.id, sceneId: p.sceneId, sort: i + 1, data: JSON.stringify(p) })), 200, (r) => tx.insert(propTable).values(r));
       await chunked((state.combats ?? []).map((c) => ({ campaignId, sceneId: c.sceneId, data: JSON.stringify(c) })), 100, (r) => tx.insert(combatTable).values(r));
       await chunked((state.groups ?? []).map((g, i) => ({ campaignId, id: g.id, sort: i + 1, data: JSON.stringify(g) })), 100, (r) => tx.insert(tokenGroup).values(r));

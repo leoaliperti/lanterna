@@ -21,7 +21,7 @@ import type { CampaignSummary } from "./api.js";
 
 export const ARCHIVE_FORMAT = "lanterna-campaign";
 /** Cresce quando il formato cambia in modo non compatibile. L'importazione rifiuta versioni più nuove. */
-export const ARCHIVE_FORMAT_VERSION = 3;
+export const ARCHIVE_FORMAT_VERSION = 4;
 
 /** File JSON ammessi nell'archivio (oltre a `assets/<uuid>.<ext>`). */
 export const ARCHIVE_JSON_FILES = [
@@ -36,6 +36,8 @@ export const ARCHIVE_JSON_FILES = [
   "props.json",
   /** Dalla versione 3; facoltativo, sempre in coppia con `form.pdf`: modulo PDF del GM (nome, pagine, campi). */
   "form.json",
+  /** Dalla versione 4; facoltativo: luce per area (`LightLayer`, una per scena). */
+  "lights.json",
   "combats.json",
   "groups.json",
   "sheets.json",
@@ -79,6 +81,8 @@ export const ArchiveCountsSchema = z.strictObject({
   props: z.number().int().min(0).optional(),
   /** Dalla versione 3: 1 se l'archivio ha il modulo PDF del GM (assente negli archivi vecchi). */
   form: z.number().int().min(0).max(1).optional(),
+  /** Dalla versione 4: scene con luce dipinta (assente negli archivi vecchi). */
+  lights: z.number().int().min(0).optional(),
   fogs: z.number().int().min(0),
   combats: z.number().int().min(0),
   groups: z.number().int().min(0),
