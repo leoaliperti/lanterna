@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PROTOCOL_VERSION, blankDoc, snapshotOf, viewFor, type Actor, type SheetDoc, type SheetRecord } from "@lanterna/shared";
+import { spellStatsSchema, PROTOCOL_VERSION, blankDoc, snapshotOf, viewFor, type Actor, type SheetDoc, type SheetRecord } from "@lanterna/shared";
 import type { SessionUser } from "../api/client";
 import { FakeSocket } from "../realtime/fakeSocket";
 import { RealtimeClient } from "../realtime/RealtimeClient";
@@ -29,7 +29,7 @@ function heroDoc(): SheetDoc {
     extras: {
       ...d.extras,
       inventory: [{ id: "i1", name: "Lanterna cieca", quantity: 1, weight: 2, equipped: false, notes: "" }],
-      spells: [{ id: "sp1", name: "Scintilla di prova", level: 1, prepared: false, notes: "" }]
+      spells: [{ id: "sp1", name: "Scintilla di prova", level: 1, prepared: false, notes: "", ...spellStatsSchema.parse({}) }]
     }
   };
 }

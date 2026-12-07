@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DamageResponseSchema } from "../rules5e/damage.js";
 import {
   ConditionsSchema,
   HealthSchema,
@@ -77,6 +78,8 @@ export const TokenPatchSchema = z
     number: TokenNumberSchema.nullable(),
     deathHp: z.number().int().min(0).nullable(),
     speed: z.number().min(0).max(500),
+    /** Solo GM (M8): copiate dalla scheda collegata. */
+    damageResponse: DamageResponseSchema.optional(),
   })
   .partial()
   .refine((p) => Object.keys(p).length > 0, { message: "patch vuota" });

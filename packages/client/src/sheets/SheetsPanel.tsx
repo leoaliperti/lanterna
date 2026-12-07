@@ -75,7 +75,7 @@ export function SheetsPanel({ onOpened }: SheetsPanelProps) {
         </Button>
         {isGm ? (
           <Button size="sm" variant="gray" icon={<Plus size={16} />} onClick={() => setCreating("npc")}>
-            PNG
+            NPC
           </Button>
         ) : null}
         {isGm ? (
@@ -99,7 +99,7 @@ export function SheetsPanel({ onOpened }: SheetsPanelProps) {
           options={[
             { value: "all", label: "Tutte" },
             { value: "pc", label: "Personaggi" },
-            { value: "npc", label: "PNG" },
+            { value: "npc", label: "NPC" },
             { value: "monster", label: "Mostri" }
           ]}
         />
@@ -142,7 +142,7 @@ export function SheetsPanel({ onOpened }: SheetsPanelProps) {
         </List>
       )}
 
-      <Sheet open={creating === "pc" || creating === "npc"} onOpenChange={(o) => !o && setCreating(null)} title={creating === "npc" ? "Nuovo PNG" : "Nuovo personaggio"}>
+      <Sheet open={creating === "pc" || creating === "npc"} onOpenChange={(o) => !o && setCreating(null)} title={creating === "npc" ? "Nuovo NPC" : "Nuovo personaggio"}>
         <form
           className="s-form"
           onSubmit={(e) => {

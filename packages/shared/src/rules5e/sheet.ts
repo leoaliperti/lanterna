@@ -19,6 +19,7 @@ import {
 } from "./abilities.js";
 import { armorClass, armorSpeedPenalty, type ArmorDef } from "./armor.js";
 import { carryingCapacity, type CarryingCapacity } from "./carrying.js";
+import { DamageResponseSchema } from "./damage.js";
 import {
   CONDITIONS,
   conditionEffects,
@@ -107,6 +108,13 @@ export const characterSheetSchema = z
     conditions: z.array(z.enum(CONDITIONS.filter((c) => c !== "exhaustion") as [ActiveCondition, ...ActiveCondition[]])).default([]),
     exhaustion: z.number().int().min(0).max(6).default(0),
     heroicInspiration: z.boolean().default(false),
+    /**
+     * Bonus di competenza scritto a mano (statblock dei mostri, che non lo ricavano dal livello).
+     * Assente = bonus di competenza dal livello (PG e PNG).
+     */
+    proficiencyOverride: z.number().int().min(0).max(10).optional(),
+    /** Resistenze, immunita e vulnerabilita ai tipi di danno (vedi `rules5e/damage.ts`). */
+    damageResponse: DamageResponseSchema.prefault({}),
     /** Peso trasportato in libbre (opzionale, per il confronto con la capacita). */
     carriedWeight: z.number().min(0).optional(),
   })
@@ -202,16 +210,17 @@ export function hitDiceByLevel(classes: readonly ResolvedClass[]): number[] {
 }
 
 /**
- * Competenza in un'abilità: solo sì o no (si aggiunge il bonus di competenza). Le vecchie schede con
- * "mezza competenza" o "maestria" contano come competenza piena: nelle regole non ci sono gradi intermedi.
+ * Competenza in un'abilità: nessuna, competenza (bonus pieno) o maestria/esperto (bonus doppio).
+ * Le vecchie schede con "mezza competenza" contano come competenza piena (valore non piu offerto dall'interfaccia).
  */
 export function skillProficiency(value: Proficiency | undefined): Proficiency {
-  return value === undefined || value === "none" ? "none" : "proficient";
+  if (value === undefined || value === "none") return "none";
+  return value === "expertise" ? "expertise" : "proficient";
 }
 
 export function derive(sheet: CharacterSheet, content?: RulesContent): DerivedSheet {
   const level = characterLevel(sheet);
-  const prof = proficiencyBonus(level);
+  const prof = sheet.proficiencyOverride ?? proficiencyBonus(level);
   const classes = resolveClasses(sheet, content);
   const armor = sheet.equipment.armorId ? content?.armors?.[sheet.equipment.armorId] : undefined;
   if (sheet.equipment.armorId && !armor) {

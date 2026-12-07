@@ -1,3 +1,4 @@
+import { adjustDamage, type DamageInput } from "../rules5e/damage.js";
 import { applyDamage, decideInstantDeath, grantTempHp, heal, type HpState } from "../rules5e/hp.js";
 import {
   DEAD_CONDITION,
@@ -67,9 +68,12 @@ export function isPcLike(token: Pick<Token, "kind">): boolean {
  * Privo di sensi e mette "Morto". I tiri salvezza contro la morte stanno nella scheda (M8), non nel token.
  * Un token morto non subisce altro danno. Senza barra della vita non cambia nulla.
  */
-export function damagePatch(token: Token, amount: number, critical = false): TokenPatch | null {
+export function damagePatch(token: Token, amount: number, critical = false, damage?: DamageInput): TokenPatch | null {
   if (!token.health || amount <= 0 || hasCondition(token, DEAD_CONDITION.id)) return null;
-  const first = applyDamage(hpOf(token), amount, { critical });
+  // Resistenze, immunita e vulnerabilita del personaggio collegato (se il GM le ha copiate sul token).
+  const adjusted = adjustDamage(amount, damage, token.damageResponse).amount;
+  if (adjusted <= 0) return null;
+  const first = applyDamage(hpOf(token), adjusted, { critical });
   // Mostri e oggetti muoiono sul colpo; per un PG la morte istantanea la decide il GM (resta privo di sensi).
   const r = !isPcLike(token) && first.instantDeathPending ? decideInstantDeath(first, true) : first;
   let conditions = token.conditions;

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DamageTypeSchema } from "../rules5e/damage.js";
 import { IdSchema, LIMITS } from "./limits.js";
 
 /**
@@ -263,7 +264,14 @@ const hpAmount = z.number().int().min(0).max(LIMITS.hpMax);
 const offset = z.number().min(-LIMITS.sceneMaxSize).max(LIMITS.sceneMaxSize);
 
 export const GroupActionSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("damage"), amount: hpAmount, critical: z.boolean().optional() }),
+  z.strictObject({
+    kind: z.literal("damage"),
+    amount: hpAmount,
+    critical: z.boolean().optional(),
+    /** Facoltativo: tipo di danno (resistenze e vulnerabilita del token) e, per i fisici, se e magico. */
+    damageType: DamageTypeSchema.optional(),
+    magical: z.boolean().optional(),
+  }),
   z.strictObject({ kind: z.literal("heal"), amount: hpAmount }),
   z.strictObject({ kind: z.literal("tempHp"), amount: hpAmount }),
   z.strictObject({ kind: z.literal("addCondition"), condition: EffectConditionSchema }),

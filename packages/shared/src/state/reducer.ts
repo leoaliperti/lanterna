@@ -621,7 +621,9 @@ function expandAction(action: GroupAction, t: Token): Command | null {
   const update = (patch: TokenPatch | null): Command | null => (patch ? { type: "token.update", tokenId: t.id, patch } : null);
   switch (action.kind) {
     case "damage":
-      return update(damagePatch(t, action.amount, action.critical));
+      return update(
+        damagePatch(t, action.amount, action.critical, action.damageType ? { type: action.damageType, magical: action.magical === true } : undefined),
+      );
     case "heal":
       return update(healPatch(t, action.amount));
     case "tempHp":

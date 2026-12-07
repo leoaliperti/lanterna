@@ -269,7 +269,8 @@ export function SheetView({ sheetId }: SheetViewProps) {
         <div>
           <h3 className="t-title3 s-view__name">{doc.sheet.name || "Senza nome"}</h3>
           <p className="t-footnote a-muted">
-            {kind === "monster" ? "Statblock" : "Personaggio"} &middot; livello {derivedResult.level} &middot; CA {derivedResult.armorClass}
+            {kind === "monster" ? "Statblock" : "Personaggio"} &middot; livello {derivedResult.level} &middot; competenza +{derivedResult.proficiencyBonus} &middot; CA{" "}
+            {derivedResult.armorClass}
           </p>
         </div>
         <p className={`s-status s-status--${status}`} role="status" aria-live="polite">
