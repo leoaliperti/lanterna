@@ -209,7 +209,7 @@ export function SheetView({ sheetId }: SheetViewProps) {
   const props: SectionProps = { doc, kind, derived: derivedResult, change, roller, query, isGm };
 
   const formTab: TabItem[] =
-    kind === "pc" && (isGm || sheetForm.hasPdf || campaignForm.hasPdf)
+    (kind === "pc" && (isGm || sheetForm.hasPdf || campaignForm.hasPdf)) || (kind === "npc" && campaignForm.hasPdf)
       ? [
           {
             id: "form",
@@ -218,7 +218,7 @@ export function SheetView({ sheetId }: SheetViewProps) {
               <SheetPdfTab
                 campaignId={campaignId}
                 sheetId={sheetId}
-                isGm={isGm}
+                isGm={isGm && kind === "pc"}
                 canEdit={isGm || record.ownerUserId === session.user?.id}
                 doc={doc}
                 change={change}
