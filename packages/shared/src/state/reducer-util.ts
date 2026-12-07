@@ -3,7 +3,10 @@ import type { Command } from "./commands.js";
 import type { CommandError } from "./errors.js";
 import { deepEqual } from "./filter.js";
 import type { Combat, TokenGroup } from "./combat.js";
-import { combatOf, fogOf, type Actor, type CampaignState, type Scene, type Token } from "./schema.js";
+import type { VisibilityContext } from "./changes.js";
+
+type Visibility = Extract<StateChange, { type: "visibility" }>;
+import { combatOf, fogOf, lightOf, propsOf, wallsOf, type Actor, type CampaignState, type Scene, type Token } from "./schema.js";
 import { canSeeToken } from "./view.js";
 
 /** Risultato di `applyCommand`. */
@@ -103,13 +106,70 @@ function derivedChanges(prev: CampaignState, next: CampaignState): StateChange[]
  */
 export function done(state: CampaignState, next: CampaignState, changes: StateChange[], inverse: Command[]): Ok {
   const derived = state === next ? [] : derivedChanges(state, next);
+  const visibility: Visibility[] = state === next ? [] : visibilityChanges(state, next);
   const real = changes.filter((c) => c.type !== "notice");
-  if (real.length === 0 && derived.length === 0) return { ok: true, state, changes: [], inverse: [] };
+  if (real.length === 0 && derived.length === 0 && visibility.length === 0) return { ok: true, state, changes: [], inverse: [] };
   const notices = changes.filter((c) => c.type === "notice");
+  // Con la luce di una scena, la sua vista per i giocatori è descritta da `visibility`: gli altri cambiamenti della scena
+  // restano nel registro (per lo store) ma il filtro non li ripete.
+  const covered = new Set(visibility.map((v) => v.sceneId));
+  const mark = (c: StateChange): StateChange => {
+    const sid = coverableSceneId(c);
+    return sid !== null && covered.has(sid) ? ({ ...c, covered: true } as StateChange) : c;
+  };
   return {
     ok: true,
     state: { ...next, version: state.version + 1 },
-    changes: [...real, ...derived, ...notices],
+    changes: [...real.map(mark), ...derived.map(mark), ...visibility, ...notices],
     inverse,
   };
+}
+
+/** Scena di un cambiamento che la vista di una scena con luce può sostituire (vedi `covered` in changes.ts). */
+function coverableSceneId(c: StateChange): string | null {
+  switch (c.type) {
+    case "token":
+    case "prop":
+    case "wall":
+      return (c.after ?? c.before)?.sceneId ?? null;
+    case "scene":
+      return (c.after ?? c.before)?.id ?? null;
+    case "fog":
+    case "light":
+    case "combat":
+      return c.sceneId;
+    default:
+      return null;
+  }
+}
+
+/** Contesto di visibilità di una scena (vedi `VisibilityContext`). */
+export function visibilityContextOf(state: CampaignState, sceneId: string): VisibilityContext {
+  return {
+    activeSceneId: state.activeSceneId,
+    scene: findScene(state, sceneId) ?? null,
+    fog: fogOf(state, sceneId),
+    light: lightOf(state, sceneId),
+    tokens: state.tokens.filter((t) => t.sceneId === sceneId),
+    walls: wallsOf(state, sceneId),
+    props: propsOf(state, sceneId),
+    combat: combatOf(state, sceneId),
+  };
+}
+
+/**
+ * Cambiamenti derivati (M11): per ogni scena con luce prima o dopo, se cambia il contesto di visibilità e la scena
+ * attiva non cambia. Quando la scena attiva cambia, `activeScene` porta già la luce e basta.
+ */
+function visibilityChanges(prev: CampaignState, next: CampaignState): Visibility[] {
+  if (prev.activeSceneId !== next.activeSceneId) return [];
+  const ids = new Set([...(prev.lights ?? []), ...(next.lights ?? [])].map((l) => l.sceneId));
+  const out: Visibility[] = [];
+  for (const sceneId of ids) {
+    const before = visibilityContextOf(prev, sceneId);
+    const after = visibilityContextOf(next, sceneId);
+    if (deepEqual(before, after)) continue;
+    out.push({ type: "visibility", sceneId, before, after });
+  }
+  return out;
 }

@@ -17,3 +17,6 @@ export * from "./effect-time.js";
 export * from "./combat-ops.js";
 export * from "./shapes.js";
 export * from "./gameLog.js";
+export * from "./light.js";
+export * from "./lighting.js";
+export { TerrainVisibilitySchema, terrainSeenBy, type TerrainVisibility } from "./terrain.js";

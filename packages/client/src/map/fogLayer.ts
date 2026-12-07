@@ -1,3 +1,4 @@
+import { LIGHT_COLORS } from "./lightColors";
 import { CanvasSource, Container, Graphics, ImageSource, Sprite, Texture } from "pixi.js";
 import { masksEqual, sceneCellRange, type FogMask } from "@lanterna/shared";
 import { coveredBitmap, diffTiles, type Pt } from "../fog/fogLogic";
@@ -384,10 +385,11 @@ export class FogLayer {
     const g = this.previewGfx;
     g.clear();
     const fp = c.draw.fogPreview;
-    const fog = c.scene?.fog;
-    if (fp && fog) {
-      const gm = fog.geometry;
-      const color = fp.mode === "reveal" ? theme.green : theme.red;
+    // Senza nebbia l'anteprima della luce usa la griglia della scena.
+    const grid = c.scene?.grid;
+    const gm = c.scene?.fog?.geometry ?? (grid ? { cellSize: grid.cellSize, offsetX: grid.offsetX, offsetY: grid.offsetY } : null);
+    if (fp && gm) {
+      const color = fp.light ? LIGHT_COLORS[fp.light] : fp.mode === "reveal" ? theme.green : theme.red;
       const runs = fp.runs;
       for (let i = 0; i < runs.length; i += 3) {
         const r = runs[i]!;

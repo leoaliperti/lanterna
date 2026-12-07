@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
-import { BrickWall, DoorClosed, Eraser, Grid3x3, MousePointer2, Move, Pentagon, Circle, ScanEye, Square, Trash2 } from "lucide-react";
-import type { Member, WallPatch } from "@lanterna/shared";
+import { BrickWall, DoorClosed, Eraser, Grid3x3, MousePointer2, Move, Pentagon, Circle, ScanEye, Square, Sun, SunDim, Moon, Trash2 } from "lucide-react";
+import type { LightLevel, Member, TerrainVisibility, WallPatch } from "@lanterna/shared";
 import type { MapCanvasHandle, MapWall, WallMode } from "../map";
 import type { FogBrush } from "../fog/fogLogic";
 import { describeTarget } from "../fog/fogLogic";
@@ -21,7 +21,24 @@ export interface FogToolbarProps {
   hasVisionToken: boolean;
   onWallPatch: (id: string, patch: WallPatch) => void;
   onWallRemove: (id: string) => void;
+  /** Toglie tutta la luce della scena (torna intensa). Solo GM. */
+  onClearLight?: () => void;
+  /** Chi vede il terreno difficile (assente = tutti). Solo GM. */
+  terrainVisibility?: TerrainVisibility;
+  onTerrainVisibility?: (kind: "all" | "gm" | "players") => void;
 }
+
+const LIGHT_LEVELS: Array<{ id: LightLevel; label: string; icon: React.ReactNode }> = [
+  { id: "bright", label: "Luce intensa", icon: <Sun size={18} /> },
+  { id: "dim", label: "Penombra", icon: <SunDim size={18} /> },
+  { id: "dark", label: "Buio", icon: <Moon size={18} /> }
+];
+
+const TERRAIN_VISIBILITY: Array<{ value: "all" | "gm" | "players"; label: string }> = [
+  { value: "all", label: "Tutti" },
+  { value: "gm", label: "Solo GM" },
+  { value: "players", label: "Giocatori" }
+];
 
 const BRUSHES: Array<{ id: FogBrush; label: string; key: string; icon: React.ReactNode }> = [
   { id: "rect", label: "Rettangolo", key: "1", icon: <Square size={18} /> },
@@ -52,7 +69,10 @@ const MODE_HELP: Record<WallMode, string> = {
  * con modo rivela/copri e destinatari, muri e porte, vista dei token. Giocatore: solo la vista del proprio token.
  * Le scorciatoie (V, N, W, 1-4, X) funzionano con la mappa a fuoco; la barra e' un modo alternativo e per il touch.
  */
-export function FogToolbar({ canvas, controls, isGm, hasFog, players, selectedWall, hasVisionToken, onWallPatch, onWallRemove }: FogToolbarProps) {
+export function FogToolbar({
+  canvas, controls, isGm, hasFog, players, selectedWall, hasVisionToken, onWallPatch, onWallRemove,
+  onClearLight, terrainVisibility, onTerrainVisibility
+}: FogToolbarProps) {
   const { tool } = controls;
   const sightButton = (
     <IconButton
@@ -79,9 +99,11 @@ export function FogToolbar({ canvas, controls, isGm, hasFog, players, selectedWa
       ? `${tool.fogMode === "reveal" ? "Rivela" : "Copri"} con ${BRUSHES.find((b) => b.id === tool.fogBrush)!.label.toLowerCase()}, per ${describeTarget(controls.target, names)}.`
       : tool.tool === "terrain"
         ? `Terreno difficile: ${tool.fogMode === "cover" ? "aggiungi" : "togli"} con ${TERRAIN_BRUSHES.find((b) => b.id === tool.fogBrush)?.label.toLowerCase() ?? "pennello"}.`
-        : tool.tool === "wall"
-          ? `${WALL_MODES.find((m) => m.id === tool.wallMode)!.label}.`
-          : "Selezione.";
+        : tool.tool === "light"
+          ? `${LIGHT_LEVELS.find((l) => l.id === tool.lightLevel)?.label ?? "Luce"}: pennello della luce per area (solo GM).`
+          : tool.tool === "wall"
+            ? `${WALL_MODES.find((m) => m.id === tool.wallMode)!.label}.`
+            : "Selezione.";
 
   return (
     <Material thickness="regular" className="a-fogbar a-enter" role="toolbar" aria-label="Strumenti della nebbia e dei muri">
@@ -154,6 +176,26 @@ export function FogToolbar({ canvas, controls, isGm, hasFog, players, selectedWa
           />
         ) : null}
         <span className="a-fogbar__sep" aria-hidden="true" />
+        {LIGHT_LEVELS.map((l) => {
+          const on = tool.tool === "light" && tool.lightLevel === l.id;
+          return (
+            <IconButton
+              key={`light-${l.id}`}
+              label={`${l.label} (luce per area)`}
+              icon={l.icon}
+              variant={on ? "tinted" : "plain"}
+              aria-pressed={on}
+              onClick={() => {
+                canvas.current?.setTool("light");
+                canvas.current?.setLightLevel(l.id);
+              }}
+            />
+          );
+        })}
+        {onClearLight ? (
+          <IconButton label="Togli la luce: tutta intensa" icon={<Eraser size={20} />} variant="plain" onClick={onClearLight} />
+        ) : null}
+        <span className="a-fogbar__sep" aria-hidden="true" />
         <IconButton
           label="Muri e porte (W)"
           icon={<BrickWall size={20} />}
@@ -163,6 +205,18 @@ export function FogToolbar({ canvas, controls, isGm, hasFog, players, selectedWa
         />
         {sightButton}
       </div>
+
+      {tool.tool === "terrain" && onTerrainVisibility ? (
+        <div className="a-fogbar__sub">
+          <SegmentedControl
+            aria-label="Chi vede il terreno difficile"
+            className="a-fogbar__mode"
+            options={TERRAIN_VISIBILITY.map((o) => ({ value: o.value, label: o.label }))}
+            value={terrainVisibility?.kind ?? "all"}
+            onValueChange={(v) => onTerrainVisibility(v as "all" | "gm" | "players")}
+          />
+        </div>
+      ) : null}
 
       {tool.tool === "fog" ? (
         <div className="a-fogbar__sub">

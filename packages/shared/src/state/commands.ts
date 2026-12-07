@@ -17,6 +17,8 @@ import {
   TokenVisionSchema,
 } from "./schema.js";
 import { FogLightingSchema, FogSchema, FogShapeSchema, FogStateSchema, FogTargetSchema } from "./fog.js";
+import { LightLayerSchema, LightLevelSchema } from "./light.js";
+import { TerrainVisibilitySchema } from "./terrain.js";
 import { WallSchema } from "./walls.js";
 import { PropPatchSchema, PropSchema } from "./props.js";
 import {
@@ -368,7 +370,35 @@ export const GroupApplySchema = z.strictObject({
   action: GroupActionSchema,
 });
 
+/**
+ * Luce per area (M11, solo GM). `light.paint` pennella un livello di luce sulle celle della forma (griglia
+ * della luce, copiata dalla scena alla prima pennellata). L'inverso è `light.restore` con il livello prima.
+ */
+export const LightPaintSchema = z.strictObject({
+  type: z.literal("light.paint"),
+  sceneId: IdSchema,
+  shape: FogShapeSchema,
+  level: LightLevelSchema,
+});
+
+/** Rimette la luce della scena com'era (`null` = nessuna luce, tutta in luce intensa). */
+export const LightRestoreSchema = z.strictObject({
+  type: z.literal("light.restore"),
+  sceneId: IdSchema,
+  layer: LightLayerSchema.nullable(),
+});
+
+/** Chi vede il terreno difficile della scena (M11, solo GM). Inverso: il valore precedente. */
+export const TerrainSetVisibilitySchema = z.strictObject({
+  type: z.literal("terrain.setVisibility"),
+  sceneId: IdSchema,
+  visibility: TerrainVisibilitySchema,
+});
+
 export const CommandSchema = z.discriminatedUnion("type", [
+  LightPaintSchema,
+  LightRestoreSchema,
+  TerrainSetVisibilitySchema,
   CombatAddSchema,
   CombatUpdateSchema,
   CombatRemoveSchema,

@@ -1,3 +1,4 @@
+import { LIGHT_ALPHA, LIGHT_COLORS, TERRAIN_ALPHA, TERRAIN_COLOR } from "./lightColors";
 // Pixi 8 senza questo import richiede 'unsafe-eval' nella CSP di produzione.
 import "pixi.js/unsafe-eval";
 import { Application, CanvasSource, Container, Graphics, ImageSource, Sprite, Text, Texture } from "pixi.js";
@@ -125,6 +126,7 @@ export class PixiMapView {
   private terrainGfx = new Graphics();
   private terrainRef: readonly number[] | null | undefined = undefined;
   private terrainGrid = "";
+  private lightRef: MapScene["light"] = undefined;
   /** Anteprima oggetto applicata al layer (chiave per non rifare la sincronia a ogni frame). */
   private propPreviewKey = "";
   /** Forme effimere, bozza di misura e richiami: in coordinate di mappa, sopra i token. */
@@ -1030,8 +1032,9 @@ export class PixiMapView {
   /** Disegna le celle di terreno difficile (riferimento o griglia cambiati). */
   private syncTerrain(scene: MapScene) {
     const grid = `${scene.grid.cellSize}|${scene.grid.offsetX}|${scene.grid.offsetY}`;
-    if (scene.difficult === this.terrainRef && grid === this.terrainGrid) return;
+    if (scene.difficult === this.terrainRef && scene.light === this.lightRef && grid === this.terrainGrid) return;
     this.terrainRef = scene.difficult;
+    this.lightRef = scene.light;
     this.terrainGrid = grid;
     const g = this.terrainGfx;
     g.clear();
@@ -1040,7 +1043,20 @@ export class PixiMapView {
     for (let i = 0; i + 1 < cells.length; i += 2) {
       const x = offsetX + cells[i]! * cellSize;
       const y = offsetY + cells[i + 1]! * cellSize;
-      g.rect(x, y, cellSize, cellSize).fill({ color: this.theme.orange, alpha: 0.22 }).stroke({ width: 1, color: this.theme.orange, alpha: 0.5 });
+      g.rect(x, y, cellSize, cellSize).fill({ color: TERRAIN_COLOR, alpha: TERRAIN_ALPHA }).stroke({ width: 1, color: TERRAIN_COLOR, alpha: 0.6 });
+    }
+    // Luce per area (solo GM): penombra e buio, ciascuno col suo colore (vedi lightColors.ts).
+    const light = scene.light;
+    if (light) {
+      const lg = light.geometry;
+      for (const [runs, level] of [[light.dim, "dim"], [light.dark, "dark"]] as const) {
+        for (let i = 0; i + 2 < runs.length; i += 3) {
+          const r = runs[i]!;
+          const a = runs[i + 1]!;
+          const b = runs[i + 2]!;
+          g.rect(lg.offsetX + a * lg.cellSize, lg.offsetY + r * lg.cellSize, (b - a) * lg.cellSize, lg.cellSize).fill({ color: LIGHT_COLORS[level], alpha: LIGHT_ALPHA[level] });
+        }
+      }
     }
     this.requestRender();
   }

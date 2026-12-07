@@ -1,6 +1,8 @@
 import { z } from "zod";
-import type { StateChange } from "./changes.js";
+import type { StateChange, VisibilityContext } from "./changes.js";
 import type { Fog } from "./fog.js";
+import { LightLayerSchema, type LightLayer } from "./light.js";
+import { lightedFog } from "./lighting.js";
 import type { Actor, Scene, Token } from "./schema.js";
 import { PropViewSchema, type Prop } from "./props.js";
 import {
@@ -68,6 +70,8 @@ export const ServerEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("prop.deleted"), propId: z.string() }),
   /** Nebbia di una scena sostituita per intero (`null` = nebbia tolta). */
   z.strictObject({ type: z.literal("fog.updated"), sceneId: z.string(), fog: FogViewSchema.nullable() }),
+  /** Luce di una scena (M11): solo al GM. `null` = nessuna luce. */
+  z.strictObject({ type: z.literal("light.updated"), sceneId: z.string(), light: LightLayerSchema.nullable() }),
   z.strictObject({ type: z.literal("wall.created"), wall: WallViewSchema }),
   z.strictObject({ type: z.literal("wall.updated"), wall: WallViewSchema }),
   z.strictObject({ type: z.literal("wall.deleted"), wallId: z.string() }),
@@ -195,6 +199,8 @@ function fogEvents(sceneId: string, b: FogView | null, a: FogView | null): Serve
  * Mai un evento contiene dati che `viewFor` non mostrerebbe.
  */
 export function filterEventFor(change: StateChange, viewer: Actor): ServerEvent[] {
+  // Già descritto dal cambiamento `visibility` della stessa scena (vedi `reducer-util.ts`): niente eventi qui.
+  if (isCovered(change)) return [];
   switch (change.type) {
     // L'orologio è pubblico: lo vedono tutti.
     case "clock":
@@ -233,6 +239,12 @@ export function filterEventFor(change: StateChange, viewer: Actor): ServerEvent[
       }
       return [];
     }
+    case "visibility":
+      return visibilityEvents(change, viewer);
+    case "light": {
+      if (!isGm(viewer) || deepEqual(change.before, change.after)) return [];
+      return [{ type: "light.updated", sceneId: change.sceneId, light: change.after }];
+    }
     case "token": {
       const fog = change.fog ?? null;
       return tokenEvents(
@@ -260,7 +272,11 @@ export function filterEventFor(change: StateChange, viewer: Actor): ServerEvent[
     }
     case "activeScene": {
       const active = change.after;
-      const fog = change.fog ?? null;
+      // Con la luce (M11) la nebbia effettiva del giocatore dipende dai suoi token: la stessa regola di `viewFor`.
+      const base = change.fog ?? null;
+      const fog = base && change.scene && change.scene.id === base.sceneId && active === base.sceneId
+        ? lightedFog(base, change.light ?? null, change.scene, change.tokens, viewer)
+        : base;
       const scene = change.scene && active !== null ? projectScene(change.scene, viewer, fog) : null;
       const tokens = change.tokens
         .filter((t) => canSeeToken(t, viewer, active, fog))
@@ -316,6 +332,63 @@ export function filterEventFor(change: StateChange, viewer: Actor): ServerEvent[
       return events;
     }
   }
+}
+
+/** Il cambiamento è già descritto dal `visibility` della sua scena (vedi `covered` in changes.ts). */
+function isCovered(change: StateChange): boolean {
+  return "covered" in change && change.covered === true;
+}
+
+/** Vista di una scena per un utente, da un contesto di visibilità (M11): la stessa regola di `viewFor`. */
+function visibilityView(sceneId: string, ctx: VisibilityContext, viewer: Actor) {
+  const gm = isGm(viewer);
+  const scene = ctx.scene && ctx.scene.id === sceneId ? ctx.scene : null;
+  const active = ctx.activeSceneId;
+  const base = ctx.fog && ctx.fog.sceneId === sceneId ? ctx.fog : null;
+  const fog = base && scene ? lightedFog(base, ctx.light, scene, ctx.tokens, viewer) : base;
+  const tokens = new Map<string, TokenView>();
+  for (const t of ctx.tokens) if (canSeeToken(t, viewer, active, fog)) tokens.set(t.id, projectToken(t, viewer));
+  const props = new Map<string, PropV>();
+  for (const p of ctx.props) {
+    const v = propView(p, viewer, active, fog);
+    if (v) props.set(p.id, v);
+  }
+  const walls = new Map<string, WallView>();
+  for (const w of ctx.walls) {
+    const v = projectWall(w, viewer, active, fog);
+    if (v) walls.set(w.id, v);
+  }
+  return {
+    scene: scene ? sceneView(scene, viewer, active, fog) : null,
+    fog: fog ? fogView(fog, viewer, active, scene) : null,
+    tokens,
+    props,
+    walls,
+    combat: projectCombat(ctx.combat, ctx.tokens, viewer, active, fog),
+    // La luce è solo del GM: il giocatore vede il suo effetto nella nebbia (vedi `lightedFog`).
+    light: gm ? ctx.light : null,
+  };
+}
+
+/** Eventi di una scena con luce: differenza fra la vista di `viewer` prima e dopo il comando. */
+function visibilityEvents(change: Extract<StateChange, { type: "visibility" }>, viewer: Actor): ServerEvent[] {
+  const b = visibilityView(change.sceneId, change.before, viewer);
+  const a = visibilityView(change.sceneId, change.after, viewer);
+  const events: ServerEvent[] = [];
+  events.push(...sceneEvents(b.scene, a.scene));
+  events.push(...fogEvents(change.sceneId, b.fog, a.fog));
+  for (const id of new Set([...b.tokens.keys(), ...a.tokens.keys()])) {
+    events.push(...tokenEvents(b.tokens.get(id) ?? null, a.tokens.get(id) ?? null));
+  }
+  for (const id of new Set([...b.props.keys(), ...a.props.keys()])) {
+    events.push(...propEvents(b.props.get(id) ?? null, a.props.get(id) ?? null));
+  }
+  for (const id of new Set([...b.walls.keys(), ...a.walls.keys()])) {
+    events.push(...wallEvents(b.walls.get(id) ?? null, a.walls.get(id) ?? null));
+  }
+  if (!deepEqual(b.combat, a.combat)) events.push({ type: "combat.updated", sceneId: change.sceneId, combat: a.combat });
+  if (!deepEqual(b.light, a.light)) events.push({ type: "light.updated", sceneId: change.sceneId, light: a.light as LightLayer | null });
+  return events;
 }
 
 /** Comodità: filtra una lista di cambiamenti. */

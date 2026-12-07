@@ -171,6 +171,8 @@ export function toMapScene(view: CampaignView, scene: SceneView, extras: MapScen
     tokens: tokensOfScene(view, scene.id).map((t) => toMapToken(t, turnTokenId)),
     objects: toMapProps(view.props, scene.id),
     ...(scene.difficult ? { difficult: scene.difficult } : {}),
+    // La luce arriva solo al GM (vedi `viewFor`): per il giocatore resta assente.
+    ...(view.lights?.some((l) => l.sceneId === scene.id) ? { light: view.lights.find((l) => l.sceneId === scene.id) } : {}),
     role: view.viewer.role === "admin" ? "gm" : "player",
     movableTokenIds: movableIds(view, scene.id)
   };

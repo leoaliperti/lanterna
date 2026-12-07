@@ -1,4 +1,5 @@
 import { type ReactNode, type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import type { LightLevel } from "@lanterna/shared";
 import { ArrowUpRight, Circle, MapPin, Maximize, Minus, Plus, Ruler, Slash, Triangle, Sparkles } from "lucide-react";
 import { Banner, IconButton, Material, SegmentedControl, type SegmentOption } from "../ui";
 import "./MapCanvas.css";
@@ -25,6 +26,7 @@ export interface MapCanvasHandle {
   setTool(tool: Tool): void;
   setFogBrush(brush: FogBrush): void;
   setFogMode(mode: FogMode): void;
+  setLightLevel(level: LightLevel): void;
   setWallMode(mode: WallMode): void;
   /** Chiude il poligono della nebbia in costruzione. */
   closePolygon(): void;
@@ -72,7 +74,7 @@ export function MapCanvas({
   background, grid, scale, tokens, role, movableTokenIds, rulerMode, fog, walls, wallsVisible, sight, ephemerals, pulses, objects, propsEditable,
   onShape, onShapeCancel, onContextMenu, onKey, measureAudience, onAreaPlace, onAreaConfirm, onAreaCancel, onSpellArea,
   onMoveToken, onMoveStart, onMoveEnd, onNudge, onMoveConfirm, onPropUpdate, onResizeToken, onRotateToken, onSelectionChange, onViewportChange,
-  onFogShape, onTerrainShape, onWallAdd, onWallUpdate, onWallRemove, onWallSelect, onToolStateChange
+  onFogShape, onTerrainShape, onLightShape, onWallAdd, onWallUpdate, onWallRemove, onWallSelect, onToolStateChange
 }: MapCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -109,7 +111,7 @@ export function MapCanvas({
             onContextMenu(x + (r?.left ?? 0), y + (r?.top ?? 0), tokenId);
           }
         : undefined,
-      onMoveToken, onMoveStart, onMoveEnd, onNudge, onMoveConfirm, onPropUpdate, onResizeToken, onRotateToken, onSelectionChange, onFogShape, onTerrainShape, onWallAdd, onWallUpdate, onWallRemove, onWallSelect,
+      onMoveToken, onMoveStart, onMoveEnd, onNudge, onMoveConfirm, onPropUpdate, onResizeToken, onRotateToken, onSelectionChange, onFogShape, onTerrainShape, onLightShape, onWallAdd, onWallUpdate, onWallRemove, onWallSelect,
       onHoverToken: setHoverTokenId,
       onViewportChange: (vp) => {
         setZoom(Math.round(vp.scale * 100));
@@ -126,6 +128,7 @@ export function MapCanvas({
       setTool: (t) => controller.setTool(t),
       setFogBrush: (b) => controller.setFogBrush(b),
       setFogMode: (m) => controller.setFogMode(m),
+      setLightLevel: (l) => controller.setLightLevel(l),
       setWallMode: (m) => controller.setWallMode(m),
       setSelection: (ids) => controller.setSelection(ids),
       clearMeasure: () => controller.clearMeasurements(),

@@ -49,6 +49,10 @@ export function applyServerEvent(view: CampaignView, event: ServerEvent): Campai
       const others = (view.fogs ?? []).filter((f) => f.sceneId !== event.sceneId);
       return { ...view, fogs: event.fog ? [...others, event.fog] : others };
     }
+    case "light.updated": {
+      const others = (view.lights ?? []).filter((l) => l.sceneId !== event.sceneId);
+      return { ...view, lights: event.light ? [...others, event.light] : others };
+    }
     case "wall.created":
       if ((view.walls ?? []).some((w) => w.id === event.wall.id)) return view;
       return { ...view, walls: [...(view.walls ?? []), event.wall] };

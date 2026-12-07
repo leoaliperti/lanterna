@@ -74,6 +74,11 @@ export function describeChanges(changes: readonly StateChange[]): string[] {
       case "group":
         out.push(c.after ? "Gruppo di token aggiornato" : "Gruppo di token sciolto");
         break;
+      case "light":
+        out.push(c.after ? "Luce della scena aggiornata" : "Luce della scena rimossa");
+        break;
+      case "visibility":
+        break;
       case "notice":
         break;
     }

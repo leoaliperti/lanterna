@@ -29,7 +29,9 @@ import {
 import { WallSchema } from "./walls.js";
 import { PropSchema, type Prop, type PropPatch } from "./props.js";
 import type { WallPatch } from "./commands.js";
-import { DEFAULT_CLOCK, combatOf, fogOf, propsOf, wallsOf } from "./schema.js";
+import { DEFAULT_CLOCK, combatOf, fogOf, lightOf, propsOf, wallsOf } from "./schema.js";
+import { paintLightRuns, type LightLayer } from "./light.js";
+import { TerrainVisibilitySchema, type TerrainVisibility } from "./terrain.js";
 import { hasEnded, type GameTime } from "./effect-time.js";
 import {
   done,
@@ -270,6 +272,60 @@ function apply(state: CampaignState, cmd: Command, actor: Actor): ApplyResult {
       return done(state, s1, changes, inverse);
     }
 
+    // -----------------------------------------------------------------------
+    // Luce per area (M11) e visibilità del terreno difficile: solo GM
+    // -----------------------------------------------------------------------
+
+    case "light.paint": {
+      if (!gm) return err("FORBIDDEN", MESSAGES.gmOnly);
+      const scene = findScene(state, cmd.sceneId);
+      if (!scene) return err("NOT_FOUND", MESSAGES.sceneNotFound);
+      const before = lightOf(state, scene.id);
+      // La griglia della luce è quella della scena alla prima pennellata, poi resta quella.
+      const geo = before
+        ? { success: true as const, data: before.geometry }
+        : FogGeometrySchema.safeParse({ cellSize: scene.grid.cellSize, offsetX: scene.grid.offsetX, offsetY: scene.grid.offsetY });
+      if (!geo.success) return err("INVALID", MESSAGES.invalidCommand);
+      const cells = rasterizeShape(cmd.shape, geo.data, scene.width, scene.height);
+      const painted = paintLightRuns(before?.dim ?? [], before?.dark ?? [], cells, cmd.level);
+      if (runCount(painted.dim) + runCount(painted.dark) > LIMITS.fogMaxRuns) return err("INVALID", MESSAGES.tooMany);
+      const layer: LightLayer | null =
+        painted.dim.length + painted.dark.length > 0
+          ? { sceneId: scene.id, geometry: geo.data, dim: painted.dim, dark: painted.dark }
+          : null;
+      return setLight(state, scene.id, layer, [{ type: "light.restore", sceneId: scene.id, layer: before }]);
+    }
+
+    case "light.restore": {
+      if (!gm) return err("FORBIDDEN", MESSAGES.gmOnly);
+      const scene = findScene(state, cmd.sceneId);
+      if (!scene) return err("NOT_FOUND", MESSAGES.sceneNotFound);
+      if (cmd.layer && cmd.layer.sceneId !== scene.id) return err("INVALID", MESSAGES.invalidCommand);
+      const before = lightOf(state, scene.id);
+      return setLight(state, scene.id, cmd.layer, [{ type: "light.restore", sceneId: scene.id, layer: before }]);
+    }
+
+    case "terrain.setVisibility": {
+      if (!gm) return err("FORBIDDEN", MESSAGES.gmOnly);
+      const scene = findScene(state, cmd.sceneId);
+      if (!scene) return err("NOT_FOUND", MESSAGES.sceneNotFound);
+      if (cmd.visibility.kind === "players" && cmd.visibility.userIds.some((u) => !isPlayer(state, u))) {
+        return err("INVALID", MESSAGES.unknownPlayer);
+      }
+      const prev: TerrainVisibility = scene.difficultVisibility ?? { kind: "all" };
+      if (deepEqual(prev, cmd.visibility)) return done(state, state, [], []);
+      // Forma canonica: "tutti" è l'assenza del campo.
+      const next: Scene = { ...scene };
+      if (cmd.visibility.kind === "all") delete next.difficultVisibility;
+      else next.difficultVisibility = TerrainVisibilitySchema.parse(cmd.visibility);
+      return done(
+        state,
+        { ...state, scenes: state.scenes.map((s) => (s.id === scene.id ? next : s)) },
+        [{ type: "scene", before: scene, after: next, activeSceneId: state.activeSceneId, fog: fogOf(state, scene.id) }],
+        [{ type: "terrain.setVisibility", sceneId: scene.id, visibility: prev }],
+      );
+    }
+
     case "scene.setGrid": {
       if (!gm) return err("FORBIDDEN", MESSAGES.gmOnly);
       const scene = findScene(state, cmd.sceneId);
@@ -296,7 +352,7 @@ function apply(state: CampaignState, cmd: Command, actor: Actor): ApplyResult {
       let s1: CampaignState = state;
       if (wasActive) {
         // Prima si disattiva: i giocatori ricevono "nessuna scena" e nient'altro.
-        changes.push({ type: "activeScene", before: scene.id, after: null, scene: null, tokens: [], fog: null, walls: [] });
+        changes.push({ type: "activeScene", before: scene.id, after: null, scene: null, tokens: [], fog: null, walls: [], light: null });
         s1 = { ...s1, activeSceneId: null };
       }
       const removed = state.tokens.filter((t) => t.sceneId === scene.id);
@@ -319,6 +375,12 @@ function apply(state: CampaignState, cmd: Command, actor: Actor): ApplyResult {
       }
       const combat = combatOf(state, scene.id);
       if (combat) inverse.push({ type: "combat.restore", sceneId: scene.id, combat });
+      const layer = lightOf(state, scene.id);
+      if (layer) {
+        changes.push({ type: "light", sceneId: scene.id, before: layer, after: null });
+        inverse.push({ type: "light.restore", sceneId: scene.id, layer });
+        s1 = withLights(s1, (s1.lights ?? []).filter((l) => l.sceneId !== scene.id));
+      }
       const removedIds = new Set(removed.map((t) => t.id));
       const touchedGroups = (state.groups ?? []).filter((g) => g.tokenIds.some((id) => removedIds.has(id)));
       for (const g of touchedGroups) inverse.push({ type: "group.restore", groupId: g.id, group: g });
@@ -371,6 +433,7 @@ function apply(state: CampaignState, cmd: Command, actor: Actor): ApplyResult {
             fog: target ? fogOf(state, target.id) : null,
             walls: target ? wallsOf(state, target.id) : [],
             props: target ? propsOf(state, target.id) : [],
+            light: target ? lightOf(state, target.id) : null,
           },
         ],
         [{ type: "scene.activate", sceneId: state.activeSceneId }],
@@ -777,6 +840,22 @@ function fogChange(state: CampaignState, sceneId: string, before: Fog | null, af
     walls: wallsOf(state, sceneId),
     props: propsOf(state, sceneId),
   };
+}
+
+/** Sostituisce (o toglie) la luce di una scena. Forma canonica: ordinata per scena, nessun campo se vuota. */
+function setLight(state: CampaignState, sceneId: string, layer: LightLayer | null, inverse: Command[]): ApplyResult {
+  const before = lightOf(state, sceneId);
+  if (deepEqual(before, layer)) return done(state, state, [], []);
+  const others = (state.lights ?? []).filter((l) => l.sceneId !== sceneId);
+  const lights = [...others, ...(layer ? [layer] : [])].sort((a, b) => (a.sceneId < b.sceneId ? -1 : a.sceneId > b.sceneId ? 1 : 0));
+  return done(state, withLights(state, lights), [{ type: "light", sceneId, before, after: layer }], inverse);
+}
+
+/** Stato con l'elenco delle luci in forma canonica (campo assente se vuoto). */
+function withLights(state: CampaignState, lights: LightLayer[]): CampaignState {
+  const next: CampaignState = { ...state, lights };
+  if (lights.length === 0) delete next.lights;
+  return next;
 }
 
 /** Sostituisce (o toglie) la nebbia di una scena. */

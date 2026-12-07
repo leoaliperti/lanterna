@@ -6,8 +6,8 @@ import {
 import { DrawTools, type WallMode } from "./drawTools";
 import type { FogBrush, FogMode } from "../fog/fogLogic";
 import { pointInProp } from "./propLogic";
-import { arrowShape, cellCenterOf, extendPath, isMeasureTool, measureLabel, measureShape, snapToCellNode, type MeasureTool } from "./measure";
-import { castAreaShape, type CastAreaKind, type Shape } from "@lanterna/shared";
+import { arrowShape, cellCenterOf, difficultMovement, difficultNote, extendPath, isMeasureTool, measureLabel, measureShape, snapToCellNode, type MeasureTool } from "./measure";
+import { castAreaShape, type CastAreaKind, type LightLevel, type Shape } from "@lanterna/shared";
 import type { MapHandlers, MapProp, MapScene, MapToken, Point, PropPatchDraft, Rect, Size, Viewport } from "./types";
 
 /**
@@ -29,7 +29,7 @@ export interface PointerInput {
   alt?: boolean;
 }
 
-export type Tool = "select" | MeasureTool | "fog" | "wall" | "terrain";
+export type Tool = "select" | MeasureTool | "fog" | "wall" | "terrain" | "light";
 
 /** Stato degli strumenti GM, per la barra fuori dal canvas. */
 export interface ToolState {
@@ -37,6 +37,8 @@ export interface ToolState {
   fogBrush: FogBrush;
   fogMode: FogMode;
   wallMode: WallMode;
+  /** Strumento luce: il livello che il pennello dipinge (M11). */
+  lightLevel?: LightLevel;
 }
 
 export interface RulerState {
@@ -200,7 +202,12 @@ export class MapController {
   }
 
   get toolState(): ToolState {
-    return { tool: this.tool, fogBrush: this.draw.fogBrush, fogMode: this.draw.fogMode, wallMode: this.draw.wallMode };
+    return { tool: this.tool, fogBrush: this.draw.fogBrush, fogMode: this.draw.fogMode, wallMode: this.draw.wallMode, lightLevel: this.draw.lightLevel };
+  }
+
+  setLightLevel(level: LightLevel) {
+    this.draw.setLightLevel(level);
+    this.onToolState(this.toolState);
   }
 
   setFogBrush(brush: FogBrush) {
@@ -219,7 +226,7 @@ export class MapController {
   }
 
   setTool(tool: Tool) {
-    if ((tool === "fog" || tool === "wall" || tool === "terrain") && this.scene?.role !== "gm") return;
+    if ((tool === "fog" || tool === "wall" || tool === "terrain" || tool === "light") && this.scene?.role !== "gm") return;
     if (tool === "fog" && !this.scene?.fog) return;
     // Il terreno parte a "copri" (aggiunge): "rivela" lo toglie.
     if (tool === "terrain") this.draw.setFogMode("cover");
@@ -406,6 +413,7 @@ export class MapController {
       const m = this.toMap(p);
       if (this.isDrawTool() && this.scene.role === "gm") {
         this.draw.terrain = this.tool === "terrain";
+      this.draw.light = this.tool === "light";
         if (this.draw.begin(this.drawKind(), e, m)) this.gesture = { kind: "draw", id: e.id, tool: this.drawKind() };
         else if (touchLike) this.gesture = { kind: "pan", id: e.id, x: e.x, y: e.y, moved: false, clearOnTap: false };
       } else if (this.tool === "ruler") {
@@ -472,6 +480,7 @@ export class MapController {
     const g = this.gesture;
     if (!g && this.scene && this.scene.role === "gm" && this.isDrawTool()) {
       this.draw.terrain = this.tool === "terrain";
+      this.draw.light = this.tool === "light";
       this.draw.move(this.drawKind(), e, this.toMap(p));
       return;
     }
@@ -800,7 +809,7 @@ export class MapController {
 
   /** Strumenti che disegnano col pennello: nebbia, muri e terreno difficile. */
   private isDrawTool(): boolean {
-    return this.tool === "fog" || this.tool === "wall" || this.tool === "terrain";
+    return this.tool === "fog" || this.tool === "wall" || this.tool === "terrain" || this.tool === "light";
   }
 
   /** Il pennello del `DrawTools` per lo strumento corrente (il terreno usa i pennelli della nebbia). */
@@ -953,7 +962,12 @@ export class MapController {
   private setRuler(a: Point, b: Point) {
     if (!this.scene) return;
     const d = distanceInUnits(a, b, this.cell, this.scene.scale, this.scene.rulerMode ?? "euclidean");
-    const text = formatDistance(d, this.scene.scale.unitLabel);
+    const difficult = this.scene.difficult ?? [];
+    // Con terreno difficile sul percorso il righello dice anche il costo di movimento (M11).
+    const note = difficult.length > 0
+      ? (() => { const m = difficultMovement(a, b, this.cell, { x: this.scene.grid.offsetX, y: this.scene.grid.offsetY }, difficult); return difficultNote(m.steps, m.cost); })()
+      : "";
+    const text = formatDistance(d, this.scene.scale.unitLabel) + note;
     this.ruler = { a, b, text };
     this.onRuler(text);
     this.invalidate();

@@ -12,6 +12,7 @@ import {
   snapshotFor,
   type Actor,
   type CampaignCore,
+  type CampaignState,
   type DispatchInput,
   type DispatchResult,
   type ErrorMessage,
@@ -19,6 +20,8 @@ import {
   withMembers,
   canSeeToken,
   fogOf,
+  lightOf,
+  lightedFog,
   isGm,
   maskFor,
   canSeeScene,
@@ -163,6 +166,14 @@ interface UserLimits {
  * Stanze per campagna: stato in memoria (unica fonte di verità a runtime), salvato su
  * SQLite dopo ogni comando accettato PRIMA di essere applicato e inviato ai client.
  */
+/** Nebbia che `actor` vede di una scena: con la luce (M11) per un giocatore è "rivelata E vista" (vedi `lightedFog`). */
+function fogForViewer(state: CampaignState, sceneId: string, actor: Actor): Fog | null {
+  const fog = fogOf(state, sceneId);
+  const scene = state.scenes.find((s) => s.id === sceneId);
+  if (!fog || !scene) return fog;
+  return lightedFog(fog, lightOf(state, sceneId), scene, state.tokens.filter((t) => t.sceneId === sceneId), actor);
+}
+
 export class Hub {
   private readonly rooms = new Map<string, Room>();
   private readonly peers = new Set<Peer>();
@@ -227,7 +238,8 @@ export class Hub {
     const fog = fogOf(state, sceneId);
     if (isGm(actor)) return { scene, fog, mask: null };
     if (state.activeSceneId !== sceneId || !fog) return null;
-    return { scene, fog, mask: maskFor(fog, actor.userId) };
+    // Con la luce (M11) la tessera mostra solo ciò che il giocatore vede davvero.
+    return { scene, fog, mask: maskFor(fogForViewer(state, sceneId, actor) ?? fog, actor.userId) };
   }
 
   /**
@@ -543,13 +555,12 @@ export class Hub {
       for (const p of oldest.recipients) p.send({ type: "ephemeral.cleared", id: oldest.id, authorId: oldest.authorId });
     }
     const ttlMs = msg.ttlMs ?? defaultTtlMs(msg.shape);
-    const fog = fogOf(state, v.scene.id);
     const recipients = new Set<Peer>();
     for (const p of room.peers) {
       if (p === peer || !p.actor) continue;
       if (msg.audience === "gm" && !isGm(p.actor)) continue;
       if (!canSeeScene(v.scene, p.actor, state.activeSceneId)) continue;
-      const shape = shapeForViewer(msg.shape, v.scene, fog, p.actor);
+      const shape = shapeForViewer(msg.shape, v.scene, fogForViewer(state, v.scene.id, p.actor), p.actor);
       if (!shape) continue;
       p.send({
         type: "ephemeral.shown",

@@ -20,7 +20,10 @@ import {
   type EffectView,
 } from "./combat.js";
 import type { Actor, CampaignState, Scene, Token } from "./schema.js";
-import { MemberSchema, RoleSchema, SceneSchema, TokenSchema, fogOf } from "./schema.js";
+import { MemberSchema, RoleSchema, SceneSchema, TokenSchema, fogOf, lightOf } from "./schema.js";
+import { LightLayerSchema } from "./light.js";
+import { difficultRevealed, lightedFog } from "./lighting.js";
+import { terrainSeenBy, type TerrainVisibility } from "./terrain.js";
 import { PropViewSchema, propHalfExtent, type Prop, type PropView } from "./props.js";
 import { clipSegmentToMask, type Wall } from "./walls.js";
 import { DamageResponseSchema } from "../rules5e/damage.js";
@@ -110,6 +113,8 @@ export const CampaignViewSchema = z.strictObject({
   props: z.array(PropViewSchema).optional(),
   /** Combattimenti visibili (M7): il GM tutti, il giocatore solo quello della scena attiva. */
   combats: z.array(CombatViewSchema).optional(),
+  /** Luce per area (M11): solo GM. Il giocatore vede il buio solo come nebbia (vedi `lightedFog`). */
+  lights: z.array(LightLayerSchema).optional(),
   /** Gruppi di token (M7): solo GM. */
   groups: z.array(GroupSchema).optional(),
   /** Orologio di gioco (visibile a tutti). Assente = `DEFAULT_CLOCK`. */
@@ -301,7 +306,15 @@ export function projectCombat(
  * (`map: null`): la vede solo a tessere, filtrate dal server (vedi `FogView.tiles`).
  */
 export function projectScene(scene: Scene, viewer: Actor, fog: Fog | null): SceneView {
-  const fogged = fogFor(fog, scene.id) !== null && !isGm(viewer);
+  const gm = isGm(viewer);
+  const fogged = fogFor(fog, scene.id) !== null && !gm;
+  const seen: TerrainVisibility = scene.difficultVisibility ?? { kind: "all" };
+  // Il giocatore che non vede il terreno riceve lista vuota (non campo assente): così un client non conserva il vecchio.
+  let difficult: number[] | null = null;
+  if (scene.difficult) {
+    if (gm) difficult = [...scene.difficult];
+    else difficult = terrainSeenBy(seen, viewer) ? difficultRevealed(scene.difficult, scene.grid, fog, viewer.userId) : [];
+  }
   return {
     id: scene.id,
     name: scene.name,
@@ -310,7 +323,9 @@ export function projectScene(scene: Scene, viewer: Actor, fog: Fog | null): Scen
     height: scene.height,
     grid: { ...scene.grid },
     scale: { ...scene.scale },
-    ...(scene.difficult ? { difficult: [...scene.difficult] } : {}),
+    ...(difficult !== null ? { difficult } : {}),
+    // Chi vede il terreno è una scelta del GM: ai giocatori non si manda.
+    ...(gm && scene.difficult ? { difficultVisibility: seen } : {}),
   };
 }
 
@@ -359,6 +374,17 @@ export function viewFor(state: CampaignState, viewer: Actor): CampaignView {
   const active = state.activeSceneId;
   const visibleScenes = state.scenes.filter((s) => canSeeScene(s, viewer, active));
   const sceneIds = new Set(visibleScenes.map((s) => s.id));
+  // Nebbia effettiva del viewer per una scena: con la luce (M11) per un giocatore è "rivelata E vista".
+  const memo = new Map<string, Fog | null>();
+  const fogEff = (sceneId: string): Fog | null => {
+    const known = memo.get(sceneId);
+    if (known !== undefined) return known;
+    const f = fogOf(state, sceneId);
+    const scene = state.scenes.find((s) => s.id === sceneId);
+    const out = !f || !scene ? f : lightedFog(f, lightOf(state, sceneId), scene, state.tokens.filter((t) => t.sceneId === sceneId), viewer);
+    memo.set(sceneId, out);
+    return out;
+  };
   return {
     campaignId: state.campaignId,
     name: state.name,
@@ -367,24 +393,25 @@ export function viewFor(state: CampaignState, viewer: Actor): CampaignView {
     activeSceneId: active,
     ...(state.clock ? { clock: state.clock } : {}),
     members: state.members.map((m) => ({ userId: m.userId, displayName: m.displayName, role: m.role })),
-    scenes: visibleScenes.map((s) => projectScene(s, viewer, fogOf(state, s.id))),
+    scenes: visibleScenes.map((s) => projectScene(s, viewer, fogEff(s.id))),
     tokens: state.tokens
-      .filter((t) => canSeeToken(t, viewer, active, fogOf(state, t.sceneId)))
+      .filter((t) => canSeeToken(t, viewer, active, fogEff(t.sceneId)))
       .map((t) => projectToken(t, viewer)),
     fogs: (state.fogs ?? [])
       .filter((f) => sceneIds.has(f.sceneId))
-      .map((f) => projectFog(f, viewer, state.scenes.find((s) => s.id === f.sceneId) ?? null)),
+      .map((f) => projectFog(fogEff(f.sceneId) ?? f, viewer, state.scenes.find((s) => s.id === f.sceneId) ?? null)),
     walls: (state.walls ?? []).flatMap((w) => {
-      const v = projectWall(w, viewer, active, fogOf(state, w.sceneId));
+      const v = projectWall(w, viewer, active, fogEff(w.sceneId));
       return v ? [v] : [];
     }),
     props: (state.props ?? [])
-      .filter((p) => canSeeProp(p, viewer, active, fogOf(state, p.sceneId)))
+      .filter((p) => canSeeProp(p, viewer, active, fogEff(p.sceneId)))
       .map((p) => projectProp(p, viewer)),
     combats: (state.combats ?? []).flatMap((c) => {
-      const v = projectCombat(c, state.tokens.filter((t) => t.sceneId === c.sceneId), viewer, active, fogOf(state, c.sceneId));
+      const v = projectCombat(c, state.tokens.filter((t) => t.sceneId === c.sceneId), viewer, active, fogEff(c.sceneId));
       return v ? [v] : [];
     }),
     ...(isGm(viewer) ? { groups: (state.groups ?? []).map((g) => ({ id: g.id, name: g.name, tokenIds: [...g.tokenIds] })) } : {}),
+    ...(isGm(viewer) && state.lights ? { lights: state.lights.map((l) => ({ ...l, geometry: { ...l.geometry }, dim: [...l.dim], dark: [...l.dark] })) } : {}),
   };
 }
