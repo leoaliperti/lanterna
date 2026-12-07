@@ -46,12 +46,12 @@ export async function chatRoutes(app: FastifyInstance, hub: Hub) {
     async (request, reply) => {
       const user = request.session!.user;
       const campaignId = request.params.id;
-      const isAdmin = user.role === "admin";
+      // Il GM è chi ha il ruolo gm in QUESTA campagna (l'admin globale da solo non vede il log altrui).
       const member = hub.stateOf(campaignId)?.state.members.find((m) => m.userId === user.id);
-      if (isAdmin ? !(await campaignExists(db, campaignId)) : !member) {
+      if (!member || !(await campaignExists(db, campaignId))) {
         return reply.code(404).send({ error: "Campagna inesistente" });
       }
-      const viewer = isAdmin ? null : { userId: user.id, role: member!.role };
+      const viewer = member.role === "admin" ? null : { userId: user.id, role: member.role };
       const entries = await loadAll(db, campaignId, viewer, request.query.since);
       reply.header("Cache-Control", "no-store");
       if (request.query.format === "text") {
@@ -64,7 +64,7 @@ export async function chatRoutes(app: FastifyInstance, hub: Hub) {
       const body: SessionLogExport = {
         campaignId,
         exportedAt: new Date().toISOString(),
-        scope: isAdmin ? "full" : "visible",
+        scope: viewer === null ? "full" : "visible",
         entries,
       };
       return body;

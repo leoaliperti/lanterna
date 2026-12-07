@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ORIGIN, createTestApp, createUser, loginAs, type TestContext } from "../test/helpers.js";
-import { addMemberAs, createCampaignAs } from "../test/campaign.js";
+import { addMemberAs, createCampaignAs, setRoleAs } from "../test/campaign.js";
 
 let ctx: TestContext;
 afterEach(async () => {
@@ -9,7 +9,7 @@ afterEach(async () => {
 
 interface Endpoint {
   name: string;
-  method: "GET" | "POST" | "DELETE";
+  method: "GET" | "POST" | "PATCH" | "DELETE";
   url: (campaignId: string, userId: string) => string;
   payload?: (userId: string) => Record<string, unknown>;
   okStatus: number;
@@ -28,6 +28,13 @@ const adminEndpoints: Endpoint[] = [
     okStatus: 201,
   },
   { name: "rimozione membro", method: "DELETE", url: (c, u) => `/campaigns/${c}/members/${u}`, okStatus: 204 },
+  {
+    name: "cambio ruolo nella campagna",
+    method: "PATCH",
+    url: (c, u) => `/campaigns/${c}/members/${u}`,
+    payload: () => ({ role: "admin" }),
+    okStatus: 200,
+  },
   { name: "registro di gioco", method: "GET", url: (c) => `/campaigns/${c}/game-log`, okStatus: 200 },
   // L'importazione (multipart) e la libreria hanno i loro casi di ruolo in src/archive e src/library.
   { name: "esportazione campagna", method: "GET", url: (c) => `/campaigns/${c}/export`, okStatus: 200 },
@@ -51,7 +58,7 @@ describe.each(adminEndpoints)("$method campagne ($name): ruoli verificati lato s
     const campaignId = await createCampaignAs(ctx, gm.cookie);
     await addMemberAs(ctx, gm.cookie, campaignId, player.user.id);
     const target = await createUser(ctx.app, "player");
-    const needsMember = ep.method === "DELETE";
+    const needsMember = ep.method === "DELETE" || ep.method === "PATCH";
 
     expect((await call(undefined, campaignId, target.id, needsMember, gm.cookie)).statusCode).toBe(401);
     expect((await call(player.cookie, campaignId, target.id, false, gm.cookie)).statusCode).toBe(403);
@@ -108,5 +115,77 @@ describe("campagne e membri", () => {
     const gm = await loginAs(ctx.app, "admin");
     const r = await ctx.app.inject({ method: "POST", url: "/campaigns", headers: { cookie: gm.cookie }, payload: { name: "x" } });
     expect(r.statusCode).toBe(403);
+  });
+});
+
+describe("ruolo GM per campagna", () => {
+  it("un GM di campagna che non è admin globale gestisce la campagna; un admin non GM non ci entra", async () => {
+    ctx = await createTestApp();
+    const admin = await loginAs(ctx.app, "admin");
+    const other = await loginAs(ctx.app, "player");
+    const gmPlayer = await loginAs(ctx.app, "player");
+    const campaignId = await createCampaignAs(ctx, admin.cookie);
+    await addMemberAs(ctx, admin.cookie, campaignId, gmPlayer.user.id);
+    await setRoleAs(ctx, admin.cookie, campaignId, gmPlayer.user.id, "admin");
+    await addMemberAs(ctx, admin.cookie, campaignId, other.user.id);
+
+    // Il nuovo GM (account giocatore) apre il registro e la lista schede: sono riservati al GM della campagna.
+    const log = await ctx.app.inject({ method: "GET", url: `/campaigns/${campaignId}/game-log`, headers: { cookie: gmPlayer.cookie } });
+    expect(log.statusCode).toBe(200);
+    const sheets = await ctx.app.inject({ method: "GET", url: `/campaigns/${campaignId}/sheets`, headers: { cookie: gmPlayer.cookie } });
+    expect(sheets.statusCode).toBe(200);
+
+    // Ma non può nominare altri GM: lo fa solo l'admin globale.
+    const promote = await ctx.app.inject({
+      method: "PATCH",
+      url: `/campaigns/${campaignId}/members/${other.user.id}`,
+      headers: { origin: ORIGIN, cookie: gmPlayer.cookie },
+      payload: { role: "admin" },
+    });
+    expect(promote.statusCode).toBe(403);
+
+    // Il giocatore semplice non apre il registro.
+    const denied = await ctx.app.inject({ method: "GET", url: `/campaigns/${campaignId}/game-log`, headers: { cookie: other.cookie } });
+    expect(denied.statusCode).toBe(403);
+  });
+
+  it("l'admin globale che non è GM della campagna non ne apre il registro (403) né le schede (404)", async () => {
+    ctx = await createTestApp();
+    const admin = await loginAs(ctx.app, "admin");
+    const gm = await loginAs(ctx.app, "admin");
+    const campaignId = await createCampaignAs(ctx, gm.cookie);
+    const log = await ctx.app.inject({ method: "GET", url: `/campaigns/${campaignId}/game-log`, headers: { cookie: admin.cookie } });
+    expect(log.statusCode).toBe(403);
+    const sheets = await ctx.app.inject({ method: "GET", url: `/campaigns/${campaignId}/sheets`, headers: { cookie: admin.cookie } });
+    expect(sheets.statusCode).toBe(404);
+  });
+
+  it("non si declassa l'ultimo GM (409); con un altro GM sì; ruolo inesistente o utente fuori campagna: 404", async () => {
+    ctx = await createTestApp();
+    const admin = await loginAs(ctx.app, "admin");
+    const second = await loginAs(ctx.app, "player");
+    const campaignId = await createCampaignAs(ctx, admin.cookie);
+    await addMemberAs(ctx, admin.cookie, campaignId, second.user.id);
+    const url = `/campaigns/${campaignId}/members/${admin.user.id}`;
+    const headers = { origin: ORIGIN, cookie: admin.cookie };
+    expect((await ctx.app.inject({ method: "PATCH", url, headers, payload: { role: "player" } })).statusCode).toBe(409);
+    await setRoleAs(ctx, admin.cookie, campaignId, second.user.id, "admin");
+    expect((await ctx.app.inject({ method: "PATCH", url, headers, payload: { role: "player" } })).statusCode).toBe(200);
+    const ghost = await ctx.app.inject({ method: "PATCH", url: `/campaigns/${campaignId}/members/nessuno`, headers, payload: { role: "admin" } });
+    expect(ghost.statusCode).toBe(404);
+    const invalid = await ctx.app.inject({ method: "PATCH", url, headers, payload: { role: "owner" } });
+    expect(invalid.statusCode).toBe(400);
+  });
+
+  it("GET /campaigns/mine riporta il ruolo nella campagna", async () => {
+    ctx = await createTestApp();
+    const admin = await loginAs(ctx.app, "admin");
+    const player = await loginAs(ctx.app, "player");
+    const id = await createCampaignAs(ctx, admin.cookie, "Alfa");
+    await addMemberAs(ctx, admin.cookie, id, player.user.id);
+    const mine = await ctx.app.inject({ method: "GET", url: "/campaigns/mine", headers: { cookie: player.cookie } });
+    expect(mine.json().campaigns).toEqual([expect.objectContaining({ id, role: "player" })]);
+    const gmMine = await ctx.app.inject({ method: "GET", url: "/campaigns/mine", headers: { cookie: admin.cookie } });
+    expect(gmMine.json().campaigns).toEqual([expect.objectContaining({ id, role: "admin" })]);
   });
 });

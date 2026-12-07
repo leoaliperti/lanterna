@@ -247,6 +247,8 @@ export class Hub {
       const st = room.core.state;
       const actor = resolveActor(st, userId);
       if (!actor) continue;
+      // Il GM della campagna che usa la mappa la vede sempre (la nebbia è per i giocatori).
+      if (actor.role === "admin" && st.scenes.some(uses)) return true;
       const active = st.scenes.find((s) => s.id === st.activeSceneId);
       if (active && uses(active) && !fogOf(st, active.id)) return true;
       const tokenUses = st.tokens.some(

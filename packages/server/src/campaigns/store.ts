@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, lte, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, lte, or, sql, type SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { z } from "zod";
 import {
@@ -28,8 +28,8 @@ import { campaign, campaignEvent, campaignMember, combat, fog, scene, token, pro
  *
  * Schema (migrazione `0001_campaigns`):
  * - `campaign`: nome, `version`, `epoch`, scena attiva;
- * - `campaign_member`: (campagna, utente). Ruolo e nome visualizzato vengono dall'account
- *   (`user.role`, `user.name`): admin = GM;
+ * - `campaign_member`: (campagna, utente, ruolo `gm` | `player`). Il ruolo è della campagna (migrazione
+ *   `0012`: chi era admin è diventato GM delle campagne in cui è membro). Il nome viene dall'account;
  * - `scene` / `token`: una riga per oggetto con il JSON completo in `data`, validato con
  *   `SceneSchema` / `TokenSchema` a ogni lettura; `sort` conserva l'ordine (z-order dei token);
  * - `fog` / `wall` (migrazione `0004_fog`, M6): nebbia per scena (maschere per giocatore) e muri,
@@ -59,14 +59,44 @@ function displayName(name: string): string {
   return n.length > 0 ? n : "?";
 }
 
+/**
+ * Ruolo nella campagna. Nel tipo condiviso (`Member.role`, `Role`) il GM della campagna è `admin`: è il
+ * vocabolario già usato dallo stato e dai filtri, quindi qui si traduce soltanto.
+ */
+export type CampaignRole = "gm" | "player";
+export const toSharedRole = (role: CampaignRole): "admin" | "player" => (role === "gm" ? "admin" : "player");
+
 export async function loadMembers(db: Db, campaignId: string): Promise<Member[]> {
   const rows = await db
-    .select({ userId: user.id, name: user.name, role: user.role })
+    .select({ userId: user.id, name: user.name, role: campaignMember.role })
     .from(campaignMember)
     .innerJoin(user, eq(user.id, campaignMember.userId))
     .where(eq(campaignMember.campaignId, campaignId))
     .orderBy(asc(campaignMember.createdAt), asc(user.id));
-  return rows.map((r) => ({ userId: r.userId, displayName: displayName(r.name), role: r.role }));
+  return rows.map((r) => ({ userId: r.userId, displayName: displayName(r.name), role: toSharedRole(r.role) }));
+}
+
+/** Ruolo dell'utente nella campagna, `null` se non ne è membro. */
+export async function campaignRoleOf(db: Db, campaignId: string, userId: string): Promise<CampaignRole | null> {
+  const row = await db.query.campaignMember.findFirst({
+    where: and(eq(campaignMember.campaignId, campaignId), eq(campaignMember.userId, userId)),
+    columns: { role: true },
+  });
+  return row ? row.role : null;
+}
+
+/** È GM della campagna (il ruolo globale `admin` da solo non basta). */
+export async function isCampaignGm(db: Db, campaignId: string, userId: string): Promise<boolean> {
+  return (await campaignRoleOf(db, campaignId, userId)) === "gm";
+}
+
+/** È GM di almeno una campagna: chi può caricare mappe e token, che non appartengono a una campagna sola. */
+export async function isGmSomewhere(db: Db, userId: string): Promise<boolean> {
+  const row = await db.query.campaignMember.findFirst({
+    where: and(eq(campaignMember.userId, userId), eq(campaignMember.role, "gm")),
+    columns: { userId: true },
+  });
+  return row !== undefined;
 }
 
 export async function listCampaignIds(db: Db): Promise<string[]> {
@@ -155,7 +185,7 @@ export async function createCampaign(db: Db, name: string, createdBy: string): P
   const now = new Date();
   await db.batch([
     db.insert(campaign).values({ id, name, version: 0, epoch: randomUUID(), createdBy, createdAt: now, updatedAt: now }),
-    db.insert(campaignMember).values({ campaignId: id, userId: createdBy, createdAt: now }),
+    db.insert(campaignMember).values({ campaignId: id, userId: createdBy, role: "gm", createdAt: now }),
   ]);
   return { id, name, createdAt: now.toISOString() };
 }
@@ -167,12 +197,12 @@ export async function listCampaigns(db: Db): Promise<CampaignSummary[]> {
 
 export async function listCampaignsOf(db: Db, userId: string): Promise<CampaignSummary[]> {
   const rows = await db
-    .select({ id: campaign.id, name: campaign.name, createdAt: campaign.createdAt })
+    .select({ id: campaign.id, name: campaign.name, createdAt: campaign.createdAt, role: campaignMember.role })
     .from(campaignMember)
     .innerJoin(campaign, eq(campaign.id, campaignMember.campaignId))
     .where(eq(campaignMember.userId, userId))
     .orderBy(asc(campaign.createdAt));
-  return rows.map((r) => ({ id: r.id, name: r.name, createdAt: r.createdAt.toISOString() }));
+  return rows.map((r) => ({ id: r.id, name: r.name, createdAt: r.createdAt.toISOString(), role: toSharedRole(r.role) }));
 }
 
 export async function campaignExists(db: Db, id: string): Promise<boolean> {
@@ -190,33 +220,61 @@ export async function addMember(db: Db, campaignId: string, userId: string): Pro
 }
 
 /**
- * Rimuove un membro. Rifiuta (`last_admin`) se è l'ultimo admin della campagna:
- * il controllo è nella stessa istruzione SQL, quindi atomico.
+ * Rimuove un membro. Rifiuta (`last_gm`) se è l'ultimo GM della campagna: il controllo è nella stessa
+ * istruzione SQL, quindi atomico.
  */
 export async function removeMember(
   db: Db,
   campaignId: string,
   userId: string,
-): Promise<"removed" | "not_found" | "last_admin"> {
-  const anotherAdmin = sql`exists (
-    select 1 from ${campaignMember} as m join ${user} as u on u.id = m.user_id
-    where m.campaign_id = ${campaignId} and m.user_id <> ${userId} and u.role = 'admin')`;
-  const notAdmin = sql`(select role from ${user} where id = ${userId}) <> 'admin'`;
+): Promise<"removed" | "not_found" | "last_gm"> {
+  const anotherGm = sql`exists (
+    select 1 from ${campaignMember} as m
+    where m.campaign_id = ${campaignId} and m.user_id <> ${userId} and m.role = 'gm')`;
   const rows = await db
     .delete(campaignMember)
     .where(
       and(
         eq(campaignMember.campaignId, campaignId),
         eq(campaignMember.userId, userId),
-        sql`(${notAdmin} or ${anotherAdmin})`,
+        or(eq(campaignMember.role, "player"), anotherGm),
       ),
     )
     .returning({ userId: campaignMember.userId });
   if (rows.length > 0) return "removed";
-  const exists = await db.query.campaignMember.findFirst({
-    where: and(eq(campaignMember.campaignId, campaignId), eq(campaignMember.userId, userId)),
-  });
-  return exists ? "last_admin" : "not_found";
+  const exists = await campaignRoleOf(db, campaignId, userId);
+  return exists ? "last_gm" : "not_found";
+}
+
+/**
+ * Cambia il ruolo di un membro. Il declassamento dell'ultimo GM è rifiutato (`last_gm`) nella stessa
+ * istruzione SQL. Promuovere un membro già GM non cambia nulla.
+ */
+export async function setMemberRole(
+  db: Db,
+  campaignId: string,
+  userId: string,
+  role: CampaignRole,
+): Promise<"ok" | "not_found" | "last_gm"> {
+  const current = await campaignRoleOf(db, campaignId, userId);
+  if (current === null) return "not_found";
+  if (current === role) return "ok";
+  if (role === "gm") {
+    await db
+      .update(campaignMember)
+      .set({ role: "gm" })
+      .where(and(eq(campaignMember.campaignId, campaignId), eq(campaignMember.userId, userId)));
+    return "ok";
+  }
+  const anotherGm = sql`exists (
+    select 1 from ${campaignMember} as m
+    where m.campaign_id = ${campaignId} and m.user_id <> ${userId} and m.role = 'gm')`;
+  const rows = await db
+    .update(campaignMember)
+    .set({ role: "player" })
+    .where(and(eq(campaignMember.campaignId, campaignId), eq(campaignMember.userId, userId), anotherGm))
+    .returning({ userId: campaignMember.userId });
+  return rows.length > 0 ? "ok" : "last_gm";
 }
 
 /** Campagne di cui l'utente è membro (per chiudere le connessioni o ricaricare i membri). */

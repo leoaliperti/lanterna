@@ -24,8 +24,10 @@ export function ChatPanel({ user }: ChatPanelProps) {
   const { entries, hasMore, loadingOlder, composer, pendingFocus } = useChat();
   const { view } = useRealtimeState();
   const members = useMemo(() => view?.members ?? [], [view]);
-  const self = useMemo(() => ({ userId: user.id, role: user.role }), [user.id, user.role]);
-  const isGm = user.role === "admin";
+  // Ruolo nella campagna (dal server): il GM è chi è GM di QUESTA campagna.
+  const role = view?.viewer.role ?? "player";
+  const self = useMemo(() => ({ userId: user.id, role }), [user.id, role]);
+  const isGm = role === "admin";
   const targets = useMemo(() => whisperTargets(members, self), [members, self]);
   const roll = useRoll(isGm, targets);
   const toast = useToast();

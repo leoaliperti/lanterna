@@ -79,6 +79,17 @@ export async function addMemberAs(ctx: TestContext, cookie: string, campaignId: 
   if (res.statusCode !== 201) throw new Error(`aggiunta membro: ${res.statusCode} ${res.body}`);
 }
 
+/** Cambia il ruolo nella campagna (`admin` = GM, `player`): solo admin globale. */
+export async function setRoleAs(ctx: TestContext, cookie: string, campaignId: string, userId: string, role: "admin" | "player") {
+  const res = await ctx.app.inject({
+    method: "PATCH",
+    url: `/campaigns/${campaignId}/members/${userId}`,
+    headers: { origin: ORIGIN, cookie },
+    payload: { role },
+  });
+  if (res.statusCode !== 200) throw new Error(`cambio ruolo: ${res.statusCode} ${res.body}`);
+}
+
 /** Invia un comando e attende l'ack o l'errore con lo stesso requestId. */
 export async function send(
   client: WsClient,

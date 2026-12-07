@@ -9,7 +9,7 @@ import {
   type UpdateSheetRequest,
 } from "@lanterna/shared";
 import { requireSession } from "../auth/session.js";
-import { campaignExists, loadMembers } from "../campaigns/store.js";
+import { campaignRoleOf, loadMembers } from "../campaigns/store.js";
 import type { Hub } from "../realtime/hub.js";
 import {
   canView,
@@ -17,7 +17,6 @@ import {
   deleteSheet,
   getRow,
   insertSheet,
-  isMember,
   listSheets,
   recordOf,
   tokenLinkedTo,
@@ -70,9 +69,9 @@ export async function sheetRoutes(app: FastifyInstance, hub: Hub) {
   /** Chi è e se può entrare nella campagna; altrimenti risponde 404 (campagna inesistente). */
   async function enter(request: { session: { user: { id: string; role: string } } | null }, reply: FastifyReply, campaignId: string): Promise<Viewer | null> {
     const user = request.session!.user;
-    const isGm = user.role === "admin";
-    const ok = isGm ? await campaignExists(db, campaignId) : await isMember(db, campaignId, user.id);
-    if (!ok) {
+    const role = await campaignRoleOf(db, campaignId, user.id);
+    const isGm = role === "gm";
+    if (role === null) {
       void reply.code(404).send({ error: "Campagna inesistente" });
       return null;
     }

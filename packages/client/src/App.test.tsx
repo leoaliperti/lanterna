@@ -233,11 +233,18 @@ describe("gestione utenti", () => {
 
   it("aggiunge e toglie un giocatore dal tavolo con le rotte dei membri", async () => {
     const u = userEvent.setup();
+    const roster: { userId: string; displayName: string; role: string }[] = [{ userId: "u1", displayName: "Marta", role: "admin" }];
     setup({
       "GET /campaigns/mine": () => ({ body: { campaigns: [{ id: "c1", name: "Fenice", createdAt: "2026-01-01T00:00:00.000Z" }] } }),
-      "GET /campaigns/c1/members": () => ({ body: { members: [{ userId: "u1", displayName: "Marta", role: "admin" }] } }),
-      "POST /campaigns/c1/members": () => ({ status: 201, body: { members: [] } }),
-      "DELETE /campaigns/c1/members/u2": () => ({ status: 204 })
+      "GET /campaigns/c1/members": () => ({ body: { members: roster } }),
+      "POST /campaigns/c1/members": () => {
+        roster.push({ userId: "u2", displayName: "Luca", role: "player" });
+        return { status: 201, body: { members: roster } };
+      },
+      "DELETE /campaigns/c1/members/u2": () => {
+        roster.splice(1);
+        return { status: 204 };
+      }
     });
     expect(await screen.findByText(/u2@example.org · non è al tavolo/)).toBeTruthy();
     await u.click(await screen.findByRole("button", { name: "Azioni per Luca" }));
@@ -247,6 +254,27 @@ describe("gestione utenti", () => {
     await u.click(await screen.findByRole("button", { name: "Azioni per Luca" }));
     await u.click(await screen.findByRole("menuitem", { name: "Togli dal tavolo" }));
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.path === "/campaigns/c1/members/u2")).toBe(true));
+  });
+
+  it("rende GM un membro del tavolo: PATCH con ruolo admin (solo admin globale)", async () => {
+    const u = userEvent.setup();
+    const roster: { userId: string; displayName: string; role: string }[] = [
+      { userId: "u1", displayName: "Marta", role: "admin" },
+      { userId: "u2", displayName: "Luca", role: "player" }
+    ];
+    setup({
+      "GET /campaigns/mine": () => ({ body: { campaigns: [{ id: "c1", name: "Fenice", createdAt: "2026-01-01T00:00:00.000Z" }] } }),
+      "GET /campaigns/c1/members": () => ({ body: { members: roster } }),
+      "PATCH /campaigns/c1/members/u2": () => {
+        roster[1]!.role = "admin";
+        return { body: { members: roster } };
+      }
+    });
+    await u.click(await screen.findByRole("button", { name: "Azioni per Luca" }));
+    await u.click(await screen.findByRole("menuitem", { name: "Rendi GM del tavolo" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === "PATCH" && c.path === "/campaigns/c1/members/u2")?.body).toEqual({ role: "admin" })
+    );
   });
 
   it("crea un utente: valida la password e invia il corpo corretto", async () => {

@@ -90,7 +90,7 @@ function TableContent({ user, campaignName, mapOnly }: TableProps) {
   const actions = (
     <>
       <ConnectionDot />
-      <WindowsMenu user={user} view={view} />
+      <WindowsMenu view={view} />
       <IconButton label="Annulla (Cmd/Ctrl+Z)" icon={<Undo2 size={20} />} disabled={!connected} onClick={() => void commands.undo()} />
       <IconButton label="Ripeti (Maiusc+Cmd/Ctrl+Z)" icon={<Redo2 size={20} />} disabled={!connected} onClick={() => void commands.redo()} />
     </>

@@ -94,7 +94,10 @@ export const campaign = sqliteTable("campaign", {
   ...timestamps,
 });
 
-/** Membri di una campagna. Il ruolo nella campagna è quello dell'account (admin = GM). */
+/**
+ * Membri di una campagna. Il ruolo è DELLA CAMPAGNA (`gm` | `player`): un account può essere GM in una campagna e
+ * giocatore in un'altra. Il ruolo globale `user.role` (admin) gestisce solo gli account; chi lo assegna sono gli admin.
+ */
 export const campaignMember = sqliteTable(
   "campaign_member",
   {
@@ -104,6 +107,7 @@ export const campaignMember = sqliteTable(
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
+    role: text("role", { enum: ["gm", "player"] }).notNull().default("player"),
     createdAt: timestamps.createdAt,
   },
   (t) => [primaryKey({ columns: [t.campaignId, t.userId] }), index("campaign_member_user_idx").on(t.userId)],

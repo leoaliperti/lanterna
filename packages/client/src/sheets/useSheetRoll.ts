@@ -31,8 +31,8 @@ export function useSheetRoll(doc: SheetDoc): SheetRoller {
   const store = useChatStore();
   const toast = useToast();
   const targets = useMemo(
-    () => whisperTargets(view?.members ?? [], { userId: user.id, role: user.role }),
-    [view, user.id, user.role]
+    () => whisperTargets(view?.members ?? [], { userId: user.id, role: view?.viewer.role ?? "player" }),
+    [view, user.id]
   );
   const send = useRoll(isGm, targets);
   const who = doc.sheet.name.trim();
