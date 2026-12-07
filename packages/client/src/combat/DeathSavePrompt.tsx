@@ -26,19 +26,28 @@ export function DeathSavePrompt({ view }: { view: CampaignView }) {
 
   const [done, setDone] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [sheet, setSheet] = useState<{ id: string; name: string } | null>(null);
+  const [sheet, setSheet] = useState<{ id: string; name: string; finished: boolean } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const open = unconscious && key !== "" && key !== done;
+  const open = unconscious && key !== "" && key !== done && !(sheet?.finished ?? false);
 
   // La scheda di personaggio a cui tirare: quella col nome del token, o l'unica che il giocatore ha.
   useEffect(() => {
-    if (!open) return;
+    // Ogni turno riparte da zero: messaggio azzerato, scheda riletta (stabile o morto: niente più popup).
+    setMessage(null);
+    setSheet(null);
+    if (!unconscious || key === "") return;
     let alive = true;
     void (async () => {
       try {
         const mine = (await listSheets(view.campaignId)).filter((s) => s.kind === "pc" && s.ownerUserId === me);
         const pick = mine.find((s) => s.name === token?.name) ?? (mine.length === 1 ? mine[0] : undefined);
-        if (alive) setSheet(pick ? { id: pick.id, name: pick.name } : null);
+        if (!pick) {
+          if (alive) setSheet(null);
+          return;
+        }
+        const rec = await getSheet(view.campaignId, pick.id);
+        const hp = rec.doc.sheet.hp;
+        if (alive) setSheet({ id: pick.id, name: pick.name, finished: hp.stable || hp.dead });
       } catch {
         if (alive) setSheet(null);
       }
@@ -46,7 +55,7 @@ export function DeathSavePrompt({ view }: { view: CampaignView }) {
     return () => {
       alive = false;
     };
-  }, [open, view.campaignId, me, token?.name]);
+  }, [unconscious, key, view.campaignId, me, token?.name]);
 
   async function roll() {
     if (!sheet || !gm || busy) return;
