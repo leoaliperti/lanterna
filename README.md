@@ -1,79 +1,210 @@
 # Lanterna
 
-Tavolo virtuale (VTT) open source per giocare di ruolo online con gli amici: mappa con griglia, token, chat, dadi e, in seguito, nebbia di guerra, iniziativa e schede D&D 5e. Pensato per essere ospitato su un server di casa e raggiunto tramite Cloudflare Tunnel.
+**An open-source virtual tabletop for playing tabletop RPGs online with your friends.**
 
-**Stato:** M0 completata; M1 (autenticazione, lato server) in corso. Vedi [`docs/PLAN.md`](docs/PLAN.md) per decisioni e milestone e [`CLAUDE.md`](CLAUDE.md) per stack e regole di sviluppo.
+Interactive map with grid, tokens, chat and dice, plus fog of war, a combat tracker, character sheets and multiple windows. Lanterna is built to run on your own server and be reached through a Cloudflare Tunnel, with no ports opened on your router.
 
-## Licenza
+[![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
+[![Node.js 22+](https://img.shields.io/badge/node-%3E%3D22-brightgreen.svg)](https://nodejs.org)
+[![CI](https://github.com/leoaliperti/lanterna/actions/workflows/ci.yml/badge.svg)](https://github.com/leoaliperti/lanterna/actions/workflows/ci.yml)
 
-[AGPL-3.0-or-later](LICENSE). Chi usa o modifica questo codice, anche solo ospitandolo come servizio, deve restare open source con la stessa licenza.
+> **Status: early development.** We are currently testing Lanterna with a real campaign at our game table. The core features are implemented and covered by tests, but there is no release yet and data formats may still change. Milestones and design decisions live in [docs/PLAN.md](docs/PLAN.md).
 
-## Contenuti di gioco
+> **Language:** for now the app interface and most of the documentation are in Italian. Full English support (interface and docs) is a priority, right after bug fixes.
 
-Il repository non contiene mostri, incantesimi, manuali o altro testo protetto. Ogni istanza li importa a mano.
+![The Game Master's table: map, tokens, fog toolbar and side panel](docs/screenshots/table-gm.png)
 
-## Crediti, codice e librerie di terze parti
+## Screenshots
 
-Ogni libreria o snippet copiato va elencato qui con licenza e fonte.
+The map, tokens and characters in these screenshots are placeholder art and fictional content generated for the demo.
 
-| Componente | Licenza | Fonte | Uso |
-|---|---|---|---|
-| DiceGen (dadi 3D) | MIT | https://git.aliperti.me/alipe/DiceGen.git (stesso autore) | base dell'animazione dei dadi (`packages/client/src/dice3d`), riscritta in TypeScript con esito deciso dal server |
-| Three.js 0.187.0 | MIT | https://github.com/mrdoob/three.js | rendering 3D dei dadi |
-| PixiJS 8.23.0 (`pixi.js`) | MIT | https://github.com/pixijs/pixijs | canvas della mappa (`packages/client/src/map`), caricato in modo lazy; dettagli in [`docs/MAP.md`](docs/MAP.md) |
-| Zod | MIT | https://github.com/colinhacks/zod | validazione dello schema `CharacterSheet` (`packages/shared`) |
-| System Reference Document 5.2 (SRD 5.2) | CC-BY-4.0 | https://www.dndbeyond.com/srd | formule e tabelle numeriche del motore di regole 5e 2024 (`packages/shared/src/rules5e`); nessun testo copiato |
-| Lucide (`lucide-react`) | ISC | https://github.com/lucide-icons/lucide | icone del design system (client). Non si usano SF Symbols: la licenza Apple ne vieta l'uso fuori dalle piattaforme Apple |
-| `@testing-library/user-event` | MIT | https://github.com/testing-library/user-event | solo test: simulazione di tastiera e puntatore |
-| Better Auth | MIT | https://github.com/better-auth/better-auth | login, sessioni, hash delle password |
-| Drizzle ORM | Apache-2.0 | https://github.com/drizzle-team/drizzle-orm | accesso a SQLite e migrazioni |
-| drizzle-kit | MIT | https://github.com/drizzle-team/drizzle-orm | generazione delle migrazioni (sviluppo) |
-| @libsql/client | MIT | https://github.com/tursodatabase/libsql-client-ts | driver SQLite senza compilazione nativa |
-| @fastify/rate-limit | MIT | https://github.com/fastify/fastify-rate-limit | rate limit su login e creazione utenti |
-| @fastify/helmet | MIT | https://github.com/fastify/fastify-helmet | header di sicurezza HTTP |
-| @fastify/static | MIT | https://github.com/fastify/fastify-static | il server serve il client compilato in produzione (`packages/server/src/web.ts`) |
-| @fastify/compress | MIT | https://github.com/fastify/fastify-compress | compressione gzip/brotli delle risposte |
-| ws | MIT | https://github.com/websockets/ws | server WebSocket (`packages/server/src/realtime`) e client nei test |
-| @fastify/multipart (con @fastify/busboy) | MIT | https://github.com/fastify/fastify-multipart | upload di mappe e immagini dei token |
-| pngjs 7.0.0 | MIT | https://github.com/pngjs/pngjs | nebbia (M6): decodifica e codifica PNG in JavaScript puro per le tessere della mappa per giocatore (`packages/server/src/media/tiles.ts`) |
-| jpeg-js 0.4.4 | BSD-3-Clause | https://github.com/jpeg-js/jpeg-js | nebbia (M6): decodifica e codifica JPEG in JavaScript puro per le tessere |
-| @jsquash/webp 1.5.0 (libwebp in WebAssembly, dal progetto Squoosh) | Apache-2.0 (libwebp: BSD-3-Clause) | https://github.com/jamsinclair/jSquash | nebbia (M6): decodifica WebP per le tessere; il modulo `.wasm` è incluso nel pacchetto npm, nessuno script di installazione |
-| wasm-feature-detect (dipendenza di @jsquash/webp) | Apache-2.0 | https://github.com/GoogleChromeLabs/wasm-feature-detect | rilevamento delle funzioni WebAssembly |
-| fflate 0.8.3 | MIT | https://github.com/101arrowz/fflate | esportazione/importazione di campagna (M10): zip e unzip in streaming in JavaScript puro, nessuna dipendenza nativa (`packages/server/src/archive`); anche nei test del client (e2e) |
+| | |
+|---|---|
+| ![Game Master table with map, tokens and the fog toolbar](docs/screenshots/table-gm.png) | ![Player view: only the revealed areas and tokens are visible](docs/screenshots/player-view.png) |
+| **Game Master table.** Tokens, health bars, game clock, fog controls and the side panel. | **Player view.** The GM revealed only the hall and corridor for this player. Hidden tokens and unexplored rooms stay hidden. |
+| ![Initiative tracker with turn order and round counter](docs/screenshots/combat.png) | ![Chat with dice rolls and a whisper](docs/screenshots/chat-dice.png) |
+| **Combat tracker.** Initiative order, current turn, round counter and combat controls. | **Chat and dice.** Rolls are computed on the server; whispers reach only their sender and recipient. |
 
-Il design system del client (`packages/client/src/ui`) e' scritto da zero in CSS puro e React, senza librerie di animazione ne' primitive esterne; segue le Human Interface Guidelines di Apple come ispirazione, senza includere font, icone o asset Apple (si usa lo stack di sistema `-apple-system, system-ui`). Dettagli in [`docs/DESIGN.md`](docs/DESIGN.md); la gallery e' su `#/ui` in sviluppo.
+## Features
 
-Le schermate del client (login, tavolo, gestione utenti) usano solo i componenti del design system. Il tempo reale usa il `WebSocket` del browser e lo stato condiviso di `packages/shared`: nessuna libreria di stato aggiunta (solo `useSyncExternalStore`). `ws` e `@types/ws` sono dev-dependency del client solo per il test di integrazione (`packages/client/e2e`). Il router e' un piccolo router a hash scritto da zero (`packages/client/src/router`): nessuna libreria aggiunta.
+**Table and map**
+- Scenes with uploaded maps (PNG, JPEG or WebP), configurable grid, scale and in-game clock.
+- Tokens for player characters, NPCs, monsters and objects, with conditions, health, hidden tokens and a searchable token panel.
+- Props on three layers (background, ground, and above tokens), a reusable token library with drag and drop, and scene duplication.
+- Measurements and pointer markers: public ones are shared with everyone, private ones never leave the client.
 
-Non viene copiato codice da Owlbear Rodeo Legacy (licenza non commerciale).
+**Fog of war**
+- Manual fog controlled by the GM, with a separate mask for each player.
+- Reveal and cover with rectangles, circles, polygons or grid cells; walls and doors.
+- Line of sight is only a visual aid and never reveals fog.
+- Players receive map tiles generated and masked by the server, never the full map image.
 
-### Attribuzione SRD 5.2
+**Combat**
+- Initiative tracker per scene with turn order, round counter.
+- Status effects with durations, token groups and group actions.
+- Initiative is rolled with the server's random source.
 
-This work includes material from the System Reference Document 5.2 ("SRD 5.2") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.
+**Chat and dice**
+- Public messages, GM-only rolls and whispers, with visibility enforced on the server.
+- Dice formulas such as `2d20kh1+6` are rolled on the server with `crypto.randomInt`; clients receive only the result.
+- Message history is persisted and restored when you reconnect.
 
-Il motore di regole (`packages/shared/src/rules5e`) implementa solo meccaniche (formule, tabelle numeriche, identificatori generici). Classi, specie, incantesimi, mostri e armature arrivano da contenuti importati dall'utente e iniettati a runtime.
+**Characters**
+- D&D 5e (2024 rules) character sheets and statblocks, validated against a schema on every read and write.
+- Sheets are private to their owner and the GM. Optimistic versioning prevents overwriting someone else's edits.
+- Rules are implemented from scratch. No rulebook text is included in the repository.
 
-## Deploy
+**Multiple windows and player view**
+- Every window is an authenticated WebSocket client, so you can split the GM screen across several displays.
+- The GM can open a player's view. It is generated by the server and is read-only.
 
-Guida completa (Node 22+, `.env` di produzione, `systemd`/`launchd`, Cloudflare Tunnel con WebSocket, Cloudflare Access opzionale, backup e ripristino, aggiornamenti, checklist di sicurezza) in [`docs/DEPLOY.md`](docs/DEPLOY.md). In breve:
+**Accounts and campaigns**
+- No public sign-up: a global admin creates accounts.
+- Roles are per campaign: the same account can be GM in one campaign and player in another.
+- Export a whole campaign as a ZIP archive, optionally with the chat log, and import it as a new campaign.
+- Database and uploads backup with consistent snapshots and a verified restore.
 
-```
-npm ci && npm run build
-NODE_ENV=production npm start   # client + API su una sola porta (API sotto /api, WebSocket /api/ws)
-npm run backup -w @lanterna/server
-```
+## Design principles
 
-Dockerfile e docker-compose.yml opzionali nella radice. L'importazione dei contenuti di gioco è in [`docs/CONTENT.md`](docs/CONTENT.md).
+- **The server decides, the client displays.** Hidden tokens, hit points, GM notes, unrevealed areas and secret rolls are filtered on the server. They are never sent to clients that cannot see them, so hiding them in the interface is not enough.
+- **Permissions are checked on the server** for every WebSocket message and every HTTP request, against the campaign the request acts on.
+- **Dice outcomes are decided on the server.** The client animates the result and never chooses it.
+- **No game content in the repository.** Monsters, items and spells are imported into your own instance with a dedicated tool. See [docs/CONTENT.md](docs/CONTENT.md).
 
-## Sviluppo
+## Tech stack
 
-Richiede Node 22 o superiore.
+| Area | Technology |
+|---|---|
+| Language | TypeScript (strict) everywhere |
+| Client | React 19, Vite, PixiJS 8 (map), Three.js (3D dice) |
+| Server | Node.js 22+, Fastify 5, `ws` for real-time WebSocket |
+| Database | SQLite with Drizzle ORM and `@libsql/client` (no native build step) |
+| Authentication | Better Auth (scrypt password hashing, HttpOnly cookies, rate limits) |
+| Tests | Vitest (unit, property-based, integration with real WebSocket clients), ESLint |
 
-```
+## Getting started
+
+### Requirements
+
+- [Node.js](https://nodejs.org) 22 or newer, npm and Git.
+
+### Development
+
+```bash
+git clone https://github.com/leoaliperti/lanterna.git
+cd lanterna
 npm install
 cp .env.example .env
-npm run create-admin -w @lanterna/server   # primo admin/GM
-npm run dev      # server su :3000 e client Vite
-npm test
-npm run lint
+npm run create-admin -w @lanterna/server   # creates the first admin account
+npm run dev
 ```
+
+Open [http://localhost:5173](http://localhost:5173). The API runs on port 3000 and Vite proxies `/api` to it. `create-admin` reads `LANTERNA_ADMIN_EMAIL`, `LANTERNA_ADMIN_NAME` and `LANTERNA_ADMIN_PASSWORD` from `.env` if they are set, and asks for them otherwise. It is safe to run again.
+
+### Production
+
+```bash
+npm ci
+npm run build
+NODE_ENV=production npm start
+```
+
+In production one process serves both the client and the API on a single port. The API lives under `/api` and the WebSocket endpoint is `/api/ws`. Set `BETTER_AUTH_SECRET` (at least 32 characters) and an HTTPS `BETTER_AUTH_URL` before you start: the server refuses to run with an insecure configuration.
+
+The full guide covers Cloudflare Tunnel, backups, updates and a checklist: [docs/DEPLOY.md](docs/DEPLOY.md). A `Dockerfile` and `docker-compose.yml` are included as an optional alternative.
+
+### Scripts
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Server on port 3000 and Vite client on port 5173, with hot reload |
+| `npm run build` | Builds the shared package, the server and the client |
+| `npm start` | Runs the compiled production server |
+| `npm test` | Runs all test suites |
+| `npm run lint` | ESLint and TypeScript type checking |
+| `npm run create-admin -w @lanterna/server` | Creates the first admin account (idempotent) |
+| `npm run backup -w @lanterna/server` | Consistent backup of the database and uploads (needs a build) |
+| `npm run restore -w @lanterna/server -- <backup> [--yes]` | Restores a backup; stop the server first |
+| `npm run import-content -w @lanterna/server -- <file.json or folder>` | Imports game content, see [docs/CONTENT.md](docs/CONTENT.md) |
+| `npm run db:generate -w @lanterna/server` | Generates a database migration after a schema change |
+
+## Repository layout
+
+```text
+packages/
+  shared/   types, validation schemas and the game-state reducers used by server and client
+  server/   Fastify API, WebSocket hub, SQLite storage, uploads, backups, tests
+  client/   React and Vite interface, PixiJS map, Three.js dice
+docs/       design, protocol and operations documents (currently in Italian)
+```
+
+## Testing
+
+`npm test` runs the Vitest suites of every workspace. They include unit tests and fuzz tests for the game-state logic, plus integration tests that start a real server, connect real WebSocket clients and check that secret data never reaches the players who must not see it. CI runs build, lint and tests on every push to `main` and on every pull request.
+
+## Documentation
+
+- [docs/PLAN.md](docs/PLAN.md): milestones and design decisions
+- [docs/PROTOCOL.md](docs/PROTOCOL.md): WebSocket protocol, REST API and permissions
+- [docs/DEPLOY.md](docs/DEPLOY.md): deployment behind Cloudflare Tunnel, backups, updates
+- [docs/FOG.md](docs/FOG.md): fog of war model and client
+- [docs/COMBAT.md](docs/COMBAT.md): combat tracker, effects and groups
+- [docs/WINDOWS.md](docs/WINDOWS.md): multiple windows and the player view
+- [docs/CONTENT.md](docs/CONTENT.md): importing game content into your instance
+- [docs/MAP.md](docs/MAP.md) and [docs/DESIGN.md](docs/DESIGN.md): map rendering and the design system
+
+## Contributing
+
+Any contribution is welcome: bug reports, feature ideas, documentation, code, and feedback from your own games. Open an issue to report a problem or propose a change, or send a pull request. Before opening a pull request, run `npm run lint && npm test`. Every new protected endpoint needs tests for three cases: anonymous (401), unauthorized (403) and authorized. The existing suites in `packages/server/src` show how to write them.
+
+## License
+
+Lanterna is free software, licensed under the [GNU Affero General Public License v3.0 or later](LICENSE) (AGPL-3.0-or-later). If you modify Lanterna and offer it to others over a network, you must make your modified source available to those users under the same license.
+
+## Game content and trademarks
+
+The repository contains no monsters, spells, rules text or other copyrighted game material. Each instance imports its own content.
+
+Lanterna is not affiliated with, endorsed by or sponsored by Wizards of the Coast. Dungeons & Dragons and D&D are trademarks of Wizards of the Coast LLC.
+
+## Credits and third-party code
+
+Every library or copied snippet is listed here with its license and source.
+
+| Component | License | Source | Use |
+|---|---|---|---|
+| DiceGen (3D dice) | MIT | https://git.aliperti.me/alipe/DiceGen.git (same author) | basis of the dice animation (`packages/client/src/dice3d`), rewritten in TypeScript with the outcome decided by the server |
+| System Reference Document 5.2 (SRD 5.2) | CC-BY-4.0 | https://www.dndbeyond.com/srd | formulas and numeric tables of the 5e 2024 rules engine (`packages/shared/src/rules5e`); no text copied |
+| React 19, React DOM | MIT | https://github.com/facebook/react | client user interface |
+| Vite | MIT | https://github.com/vitejs/vite | client build and development server |
+| PixiJS 8.23.0 (`pixi.js`) | MIT | https://github.com/pixijs/pixijs | map canvas (`packages/client/src/map`), loaded lazily; see [docs/MAP.md](docs/MAP.md) |
+| Three.js 0.187.0 | MIT | https://github.com/mrdoob/three.js | 3D rendering of the dice |
+| Fastify 5 | MIT | https://github.com/fastify/fastify | HTTP server |
+| `ws` | MIT | https://github.com/websockets/ws | WebSocket server (`packages/server/src/realtime`) and test clients |
+| Better Auth | MIT | https://github.com/better-auth/better-auth | login, sessions and password hashing |
+| Drizzle ORM | Apache-2.0 | https://github.com/drizzle-team/drizzle-orm | SQLite access and migrations |
+| drizzle-kit | MIT | https://github.com/drizzle-team/drizzle-orm | migration generation (development) |
+| `@libsql/client` | MIT | https://github.com/tursodatabase/libsql-client-ts | SQLite driver with no native compilation |
+| Zod | MIT | https://github.com/colinhacks/zod | validation of sheets, documents and protocol messages |
+| `@fastify/rate-limit` | MIT | https://github.com/fastify/fastify-rate-limit | rate limits on login, account creation and uploads |
+| `@fastify/helmet` | MIT | https://github.com/fastify/fastify-helmet | HTTP security headers |
+| `@fastify/static` | MIT | https://github.com/fastify/fastify-static | the server serves the compiled client in production |
+| `@fastify/compress` | MIT | https://github.com/fastify/fastify-compress | gzip and brotli compression |
+| `@fastify/multipart` (with `@fastify/busboy`) | MIT | https://github.com/fastify/fastify-multipart | uploads of maps and token images |
+| pngjs 7.0.0 | MIT | https://github.com/pngjs/pngjs | PNG decoding and encoding for the per-player fog tiles (`packages/server/src/media/tiles.ts`) |
+| jpeg-js 0.4.4 | BSD-3-Clause | https://github.com/jpeg-js/jpeg-js | JPEG decoding and encoding for the fog tiles |
+| @jsquash/webp 1.5.0 (libwebp in WebAssembly, from the Squoosh project) | Apache-2.0 (libwebp: BSD-3-Clause) | https://github.com/jamsinclair/jSquash | WebP decoding for the fog tiles; the `.wasm` module ships inside the npm package |
+| wasm-feature-detect (dependency of @jsquash/webp) | Apache-2.0 | https://github.com/GoogleChromeLabs/wasm-feature-detect | WebAssembly feature detection |
+| fflate 0.8.3 | MIT | https://github.com/101arrowz/fflate | streaming ZIP creation and reading for campaign export and import (pure JavaScript) |
+| pdf-lib | MIT | https://github.com/Hopding/pdf-lib | PDF sheet overlay (calibration and form filling) |
+| pdf.js (`pdfjs-dist`) | Apache-2.0 | https://github.com/mozilla/pdf.js | rendering the PDF pages used as sheet backgrounds |
+| Lucide (`lucide-react`) | ISC | https://github.com/lucide-icons/lucide | design system icons. SF Symbols are not used: Apple's license restricts them to Apple platforms |
+| Vitest | MIT | https://github.com/vitest-dev/vitest | test runner (development) |
+| jsdom | MIT | https://github.com/jsdom/jsdom | DOM environment for client tests (development) |
+| `@testing-library/react`, `@testing-library/user-event` | MIT | https://github.com/testing-library | component and keyboard/pointer simulation in tests (development) |
+
+The client design system (`packages/client/src/ui`) is written from scratch in plain CSS and React, with no animation library and no external primitives. It takes inspiration from Apple's Human Interface Guidelines but includes no Apple fonts, icons or assets: it uses the system font stack. Details are in [docs/DESIGN.md](docs/DESIGN.md).
+
+### SRD 5.2 attribution
+
+This work includes material from the System Reference Document 5.2 ("SRD 5.2") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.
