@@ -56,6 +56,9 @@ Un messaggio JSON per frame, massimo 64 KiB, decodificato con `parseClientMessag
 | `scene.activate` | `sceneId \| null` (cambio di scena) | sì | no |
 | `fog.enable`, `fog.disable`, `fog.reveal`, `fog.cover`, `fog.revealAll`, `fog.coverAll`, `fog.setLighting`, `fog.restore` | vedi [docs/FOG.md](FOG.md) | sì | no |
 | `wall.add`, `wall.update`, `wall.remove` | vedi [docs/FOG.md](FOG.md) | sì | no |
+| `light.paint`, `light.restore` | luce dipinta per scena (`LightLayer`, tabella `light_layer`); `restore` ha l'inverso esatto | sì | no |
+| `terrain.paint`, `terrain.setVisibility` | terreno difficile per cella e visibilità (`tutti`, `solo GM`, `giocatori scelti`) | sì | no |
+| `effect.add`, `effect.update`, `effect.remove` | vedi [docs/COMBAT.md](COMBAT.md#effetti-temporanei) | sì | no |
 
 Campi di `token.update`: `name`, `imageUrl`, `size`, `rotation`, `ownerUserId`, `kind`, `hidden`, `conditions`, `health`, `gmNotes`, `vision`. Quindi ridimensionare, ruotare, nascondere, cambiare la vita e assegnare un token sono **solo del GM**. Una patch che mescola campi consentiti e no è rifiutata per intero.
 
@@ -361,6 +364,15 @@ Le schede NON passano dal WebSocket (nessun cambiamento a protocollo e stato con
 - **Scheda → token** (unica sincronizzazione automatica): il client del GM (`planTokenSync`, `SheetsProvider`) legge l'elenco schede ogni 8 s e dopo ogni salvataggio proprio; quando PF o condizioni di una scheda collegata **cambiano** rispetto all'ultima osservazione, invia `token.update { health, conditions }` (comando del GM, quindi con tutti i controlli di permesso del server). Le condizioni del token che non sono del motore 5e (personalizzate) restano. La prima osservazione fissa solo il riferimento: non sovrascrive la barra; un token senza barra la riceve subito.
 - **Token → scheda**: solo su richiesta del GM (pulsante "Copia i PF dal token alla scheda" nell'editor). Se il GM ritocca la barra del token, vale finché la scheda non cambia di nuovo (ultima scrittura vince, per sorgente).
 - **Limite noto**: se nessun GM è collegato, la barra del token resta indietro finché non si riconnette. Evita fughe: il giocatore non scrive mai sul token, e non conosce il legame.
+
+### Esito delle salvezze sulla scheda (`extras.saveLog`)
+
+Quando il giocatore tira un tiro salvezza dall'avviso di area (`save.prompt`), l'esito viene scritto anche sulla scheda, in `extras.saveLog` (`SheetDoc`, default vuoto, quindi le schede vecchie si leggono senza migrazione). Ogni voce: `id` (id dell'avviso), `at` (data ISO), `spell`, `ability`, `dc`, `total`, `success`. Massimo `MAX_SAVE_LOG` (50) voci: le più vecchie escono.
+
+- Il client rilegge la scheda, aggiunge la voce e fa il `PUT` con la versione letta; su `409 CONFLICT` rilegge e riprova (fino a 3 volte). Se l'`id` è già presente non scrive di nuovo.
+- Il proprietario di una scheda `pc` può solo **aggiungere in coda** al registro. Modificare o cancellare voci esistenti: `403`. Alla creazione di una scheda non può inserire esiti (`403`).
+- Le altre regole della scheda (condizioni solo GM) restano invariate. La versione vecchia dà `409` prima del controllo sul registro.
+- Il giocatore lo vede in sola lettura in "Note", sezione "Salvezze da area".
 
 ## Combattimento e forme effimere (M7)
 
