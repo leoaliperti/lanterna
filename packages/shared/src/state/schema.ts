@@ -5,6 +5,8 @@ import { FogSchema, type Fog } from "./fog.js";
 import { IdSchema, LIMITS } from "./limits.js";
 import { PropSchema, type Prop } from "./props.js";
 import { WallSchema, type Wall } from "./walls.js";
+import { LightLayerSchema, type LightLayer } from "./light.js";
+import { TerrainVisibilitySchema } from "./terrain.js";
 
 /**
  * Modello di stato di una campagna. È la forma "completa" (vista del GM)
@@ -82,6 +84,11 @@ export const SceneSchema = z.strictObject({
     .max(2 * LIMITS.maxTerrainCells)
     .refine((a) => a.length % 2 === 0, { message: "celle a coppie" })
     .optional(),
+  /**
+   * Chi vede il terreno difficile (M11): tutti (default, assente), solo il GM, o giocatori scelti. Il giocatore
+   * vede solo le celle difficili rivelate e viste per lui. Il GM non lo riceve mai come "tutti": assente = "all".
+   */
+  difficultVisibility: TerrainVisibilitySchema.optional(),
 });
 export type Scene = z.infer<typeof SceneSchema>;
 
@@ -213,6 +220,8 @@ export const CampaignStateSchema = z.strictObject({
   props: z.array(PropSchema).max(LIMITS.maxProps).optional(),
   /** Gruppi salvati di token (M7), solo GM. Facoltativo. */
   groups: z.array(GroupSchema).max(LIMITS.maxGroups).optional(),
+  /** Luce per area (M11): penombra e buio per scena, al più uno per scena. Facoltativo. */
+  lights: z.array(LightLayerSchema).max(LIMITS.maxScenes).optional(),
 });
 export type CampaignState = z.infer<typeof CampaignStateSchema>;
 
@@ -264,6 +273,11 @@ export function combatOf(state: Pick<CampaignState, "combats">, sceneId: string)
 /** Muri della scena, nell'ordine dello stato. */
 export function wallsOf(state: Pick<CampaignState, "walls">, sceneId: string): Wall[] {
   return (state.walls ?? []).filter((w) => w.sceneId === sceneId);
+}
+
+/** Luce per area della scena (penombra e buio, M11), se c'è. */
+export function lightOf(state: Pick<CampaignState, "lights">, sceneId: string): LightLayer | null {
+  return state.lights?.find((l) => l.sceneId === sceneId) ?? null;
 }
 
 /** Oggetti di scena della scena, nell'ordine dello stato (= ordine di disegno nel livello). */

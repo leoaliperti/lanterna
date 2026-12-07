@@ -195,3 +195,34 @@ export function ephemeralAlpha(remainingMs: number, fadeMs: number, reducedMotio
   if (reducedMotion || fadeMs <= 0) return 1;
   return Math.min(1, remainingMs / fadeMs);
 }
+
+/**
+ * Costo di movimento di un righello sul terreno difficile (M11): il percorso va da centro a centro di cella
+ * (stessi passi del freccia), ogni passo costa 1 e ogni passo in una cella difficile costa 2. `difficult` sono le
+ * coppie (colonna, riga) della scena; `origin` è l'angolo della griglia.
+ */
+export function difficultMovement(
+  a: Point,
+  b: Point,
+  cell: number,
+  origin: Point,
+  difficult: readonly number[],
+): { steps: number; cost: number } {
+  if (!(cell > 0)) return { steps: 0, cost: 0 };
+  const costly = new Set<number>();
+  for (let i = 0; i + 1 < difficult.length; i += 2) costly.add(difficult[i]! * 1000003 + difficult[i + 1]!);
+  const path = extendPath([a], b, cell);
+  let cost = 0;
+  for (let i = 1; i < path.length; i++) {
+    const p = path[i]!;
+    const col = Math.floor((p.x - origin.x) / cell);
+    const row = Math.floor((p.y - origin.y) / cell);
+    cost += costly.has(col * 1000003 + row) ? 2 : 1;
+  }
+  return { steps: path.length - 1, cost };
+}
+
+/** Nota da aggiungere al testo del righello quando il percorso attraversa terreno difficile; vuota altrimenti. */
+export function difficultNote(steps: number, cost: number): string {
+  return cost === steps ? "" : ` · costo ${cost} (terreno difficile)`;
+}

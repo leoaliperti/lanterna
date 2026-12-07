@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CloudFog, Crosshair, Eye, EyeOff, Layers, Library, Map as MapIcon, MessageSquare, Pencil, Redo2, History, ScrollText, Shapes, ShieldCheck, Swords, Trash2, Undo2, Users, WifiOff } from "lucide-react";
-import type { CampaignView, FogShape, TokenView, WallPatch } from "@lanterna/shared";
+import type { CampaignView, FogShape, LightLevel, TerrainVisibility, TokenView, WallPatch } from "@lanterna/shared";
 import { userErrorMessage, type SessionUser } from "../api/client";
 import { MapCanvas, type MapCanvasHandle, type Point, type PropPatchDraft } from "../map";
 import { fogShapeCommand, fogTarget, type FogMode } from "../fog/fogLogic";
@@ -244,6 +244,27 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
     },
     [run, scene]
   );
+  // Luce per area (M11): il pennello dipinge il livello scelto; il server decide la vista dei giocatori.
+  const onLightShape = useCallback(
+    (shape: FogShape, level: LightLevel) => {
+      if (sceneId) void run({ type: "light.paint", sceneId, shape, level });
+    },
+    [run, sceneId]
+  );
+  const onClearLight = useCallback(() => {
+    if (sceneId) void run({ type: "light.restore", sceneId, layer: null });
+  }, [run, sceneId]);
+  // Chi vede il terreno difficile: "giocatori" = tutti i giocatori della campagna.
+  const onTerrainVisibility = useCallback(
+    (kind: "all" | "gm" | "players") => {
+      if (!sceneId) return;
+      const visibility: TerrainVisibility =
+        kind === "players" ? { kind, userIds: players.map((p) => p.userId) } : { kind };
+      if (kind === "players" && visibility.kind === "players" && visibility.userIds.length === 0) return;
+      void run({ type: "terrain.setVisibility", sceneId, visibility });
+    },
+    [run, sceneId, players]
+  );
   const onWallAdd = useCallback(
     (a: Point, b: Point, door: boolean) => {
       const cmd = sceneId ? wallAddCommand(crypto.randomUUID(), sceneId, a, b, door) : null;
@@ -480,6 +501,7 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
             onSelectionChange={setSelected}
             onFogShape={perms.isGm ? onFogShape : undefined}
             onTerrainShape={perms.isGm ? onTerrainShape : undefined}
+            onLightShape={perms.isGm ? onLightShape : undefined}
             onWallAdd={perms.isGm ? onWallAdd : undefined}
             onWallUpdate={perms.isGm ? onWallUpdate : undefined}
             onWallRemove={perms.isGm ? onWallRemove : undefined}
@@ -501,6 +523,9 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
             hasVisionToken={hasVisionToken}
             onWallPatch={onWallUpdate}
             onWallRemove={onWallRemove}
+            onClearLight={onClearLight}
+            terrainVisibility={scene?.difficultVisibility}
+            onTerrainVisibility={onTerrainVisibility}
           />
           {perms.isGm && !scene.map ? (
             <Material thickness="regular" className="a-map__hint">

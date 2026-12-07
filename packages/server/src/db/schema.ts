@@ -163,6 +163,19 @@ export const fog = sqliteTable(
   (t) => [primaryKey({ columns: [t.campaignId, t.sceneId] })],
 );
 
+/** Luce per area (M11): una riga per scena, `data` = `LightLayer` in JSON validato con `LightLayerSchema`. */
+export const lightLayer = sqliteTable(
+  "light_layer",
+  {
+    campaignId: text("campaign_id")
+      .notNull()
+      .references(() => campaign.id, { onDelete: "cascade" }),
+    sceneId: text("scene_id").notNull(),
+    data: text("data").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.campaignId, t.sceneId] })],
+);
+
 /** Muri e porte (M6): una riga per muro, `data` = `Wall` in JSON validato con `WallSchema`. */
 export const wall = sqliteTable(
   "wall",
@@ -402,6 +415,7 @@ export const schema = {
   scene,
   token,
   fog,
+  lightLayer,
   wall,
   prop,
   combat,

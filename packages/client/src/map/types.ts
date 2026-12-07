@@ -1,4 +1,4 @@
-import type { FogMask, FogShape, Shape, ShownShape, WallPatch } from "@lanterna/shared";
+import type { FogMask, FogShape, LightLevel, Shape, ShownShape, WallPatch } from "@lanterna/shared";
 import type { FogMode } from "../fog/fogLogic";
 
 /** Tipi pubblici del canvas della mappa. Tutte le coordinate di mappa sono in pixel dell'immagine di sfondo. */
@@ -196,6 +196,13 @@ export interface PropPatchDraft {
   height?: number;
 }
 
+/** Luce per area vista dal GM: penombra e buio come terne di celle nella griglia della luce. */
+export interface MapLight {
+  geometry: { cellSize: number; offsetX: number; offsetY: number };
+  dim: readonly number[];
+  dark: readonly number[];
+}
+
 /** Parte "dati" delle props: tutto cio' che descrive la scena. */
 export interface MapScene {
   background: MapBackground;
@@ -212,6 +219,8 @@ export interface MapScene {
   objects?: readonly MapProp[];
   /** Terreno difficile: celle della griglia (colonna, riga) come coppie piatte. */
   difficult?: readonly number[];
+  /** Luce per area (M11): solo il GM la riceve. Assente = nessuna luce. */
+  light?: MapLight | null;
   /** Solo GM con la scheda Oggetti aperta: gli oggetti si selezionano e si spostano col mouse. */
   propsEditable?: boolean;
   /** Mostra i muri (il GM puo' nasconderli). Default true. */
@@ -264,6 +273,8 @@ export interface MapHandlers {
   onFogShape?: (shape: FogShape, mode: FogMode) => void;
   /** Solo GM, strumento terreno: "copri" aggiunge terreno difficile nell'area, "rivela" lo toglie. */
   onTerrainShape?: (shape: FogShape, mode: FogMode) => void;
+  /** Solo GM, strumento luce: il pennello dipinge il livello scelto (intensa, penombra, buio). */
+  onLightShape?: (shape: FogShape, level: LightLevel) => void;
   /** Solo GM: nuovo muro o porta (estremi gia' agganciati). */
   onWallAdd?: (a: Point, b: Point, door: boolean) => void;
   /** Solo GM: modifica di un muro (estremo spostato, porta aperta/chiusa). */

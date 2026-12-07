@@ -7,6 +7,7 @@ import {
   CombatSchema,
   GroupSchema,
   FogSchema,
+  LightLayerSchema,
   PropSchema,
   SceneSchema,
   StateChangeSchema,
@@ -21,7 +22,7 @@ import {
   type StateChange,
 } from "@lanterna/shared";
 import type { Db } from "../db/client.js";
-import { campaign, campaignEvent, campaignMember, combat, fog, scene, token, prop, tokenGroup, user, wall } from "../db/schema.js";
+import { campaign, campaignEvent, campaignMember, combat, fog, lightLayer, scene, token, prop, tokenGroup, user, wall } from "../db/schema.js";
 
 /**
  * Persistenza delle campagne su SQLite (Drizzle + libSQL).
@@ -127,6 +128,7 @@ export async function loadCampaign(db: Db, id: string): Promise<(LoadedCampaign 
   const propRows = await db.select().from(prop).where(eq(prop.campaignId, id)).orderBy(asc(prop.sort));
   const combatRows = await db.select().from(combat).where(eq(combat.campaignId, id)).orderBy(asc(combat.sceneId));
   const groupRows = await db.select().from(tokenGroup).where(eq(tokenGroup.campaignId, id)).orderBy(asc(tokenGroup.sort));
+  const lightRows = await db.select().from(lightLayer).where(eq(lightLayer.campaignId, id)).orderBy(asc(lightLayer.sceneId));
   const parsed = CampaignStateSchema.safeParse({
     campaignId: row.id,
     name: row.name,
@@ -141,6 +143,7 @@ export async function loadCampaign(db: Db, id: string): Promise<(LoadedCampaign 
     props: propRows.map((r) => parse(PropSchema, r.data, `oggetto di scena ${r.id}`)),
     combats: combatRows.map((r) => parse(CombatSchema, r.data, `combattimento ${r.sceneId}`)),
     groups: groupRows.map((r) => parse(GroupSchema, r.data, `gruppo ${r.id}`)),
+    lights: lightRows.map((r) => parse(LightLayerSchema, r.data, `luce ${r.sceneId}`)),
   });
   if (!parsed.success) throw new CampaignStoreError(`stato non valido nel database (campagna ${id})`);
   // Proprietari di token non più membri e maschere di chi non è più giocatore (utente eliminato).
@@ -340,6 +343,7 @@ export async function persistChanges(
           ops.push(db.delete(wall).where(and(eq(wall.campaignId, id), eq(wall.sceneId, c.before.id))));
           ops.push(db.delete(prop).where(and(eq(prop.campaignId, id), eq(prop.sceneId, c.before.id))));
           ops.push(db.delete(fog).where(and(eq(fog.campaignId, id), eq(fog.sceneId, c.before.id))));
+          ops.push(db.delete(lightLayer).where(and(eq(lightLayer.campaignId, id), eq(lightLayer.sceneId, c.before.id))));
           ops.push(db.delete(combat).where(and(eq(combat.campaignId, id), eq(combat.sceneId, c.before.id))));
           ops.push(db.delete(scene).where(and(eq(scene.campaignId, id), eq(scene.id, c.before.id))));
         }
@@ -392,6 +396,18 @@ export async function persistChanges(
             .insert(fog)
             .values({ campaignId: id, sceneId: c.sceneId, data })
             .onConflictDoUpdate({ target: [fog.campaignId, fog.sceneId], set: { data } }),
+        );
+      }
+    } else if (c.type === "light") {
+      if (c.after === null) {
+        ops.push(db.delete(lightLayer).where(and(eq(lightLayer.campaignId, id), eq(lightLayer.sceneId, c.sceneId))));
+      } else {
+        const data = JSON.stringify(c.after);
+        ops.push(
+          db
+            .insert(lightLayer)
+            .values({ campaignId: id, sceneId: c.sceneId, data })
+            .onConflictDoUpdate({ target: [lightLayer.campaignId, lightLayer.sceneId], set: { data } }),
         );
       }
     } else if (c.type === "combat") {
