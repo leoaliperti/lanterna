@@ -26,6 +26,9 @@ import {
   rollInitiative,
   shapeForViewer,
   validateEphemeral,
+  shapeContainsPoint,
+  type AreaCast,
+  type SavePrompt,
   MAX_LIVE_EPHEMERALS,
   type EphemeralClear,
   type EphemeralShow,
@@ -48,6 +51,7 @@ import {
 import { buildChatEntry, buildRollEntry, type Built, type EntryError } from "../chat/entries.js";
 import { insertEntry, loadPage } from "../chat/store.js";
 import { writeGameLog } from "../gamelog/store.js";
+import { tokenLinkedTo } from "../sheets/store.js";
 import type { AppConfig } from "../config.js";
 import { TokenBucket } from "./rate.js";
 import {
@@ -575,6 +579,56 @@ export class Hub {
       for (const p of live.recipients) p.send({ type: "ephemeral.cleared", id: live.id, authorId: live.authorId });
     }
     peer.send({ type: "ack", requestId: msg.requestId, version: room.core.state.version });
+  }
+
+  // -------------------------------------------------------------------------
+  // Aree d'incantesimo (M11): il GM lancia, il proprietario del token dentro tira il salvezza
+  // -------------------------------------------------------------------------
+
+  /**
+   * Il GM lancia un'area: il server trova i token con il centro dentro la forma e manda a CIASCUN PROPRIETARIO un
+   * `save.prompt`, solo a lui e solo per i suoi token. Nessuno stato cambia e nulla si salva: l'avviso è effimero.
+   * Chi non è GM riceve `FORBIDDEN`; i giocatori non ricevono né la forma né i token altrui.
+   */
+  async areaCast(peer: Peer, msg: AreaCast): Promise<void> {
+    const room = this.roomOf(peer, msg.requestId);
+    if (!room) return;
+    const state = room.core.state;
+    const actor = resolveActor(state, peer.userId);
+    if (!actor || !isGm(actor)) {
+      peer.send(errorMessage(msg.requestId, "FORBIDDEN", "solo il GM lancia le aree degli incantesimi"));
+      return;
+    }
+    if (!this.limitsOf(peer.userId).roll.take()) {
+      peer.send(errorMessage(msg.requestId, "RATE_LIMITED", "troppi tiri, riprova tra poco"));
+      return;
+    }
+    const v = validateEphemeral(state, actor, { sceneId: msg.sceneId, shape: msg.shape });
+    if (!v.ok) {
+      peer.send(errorMessage(msg.requestId, v.error.code, v.error.message));
+      return;
+    }
+    const hit = state.tokens.filter(
+      (t) => t.sceneId === msg.sceneId && t.ownerUserId !== null && shapeContainsPoint(msg.shape, t.x, t.y),
+    );
+    const prompts: Array<{ owner: string; prompt: SavePrompt }> = [];
+    for (const t of hit) {
+      prompts.push({
+        owner: t.ownerUserId!,
+        prompt: {
+          type: "save.prompt",
+          id: randomUUID(),
+          sceneId: msg.sceneId,
+          tokenId: t.id,
+          sheetId: await tokenLinkedTo(this.db, state.campaignId, t.id),
+          spell: msg.spell,
+          ability: msg.ability,
+          dc: msg.dc,
+        },
+      });
+    }
+    for (const { owner, prompt } of prompts) for (const p of room.peers) if (p.userId === owner) p.send(prompt);
+    peer.send({ type: "ack", requestId: msg.requestId, version: state.version });
   }
 
   private broadcast(room: Room, r: DispatchResult): void {

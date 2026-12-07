@@ -238,6 +238,12 @@ export interface MapHandlers {
   onHoverToken?: (id: string | null) => void;
   /** Una forma di misura o segnalazione e' cambiata (trascinamento) o e' finita (rilascio). Il padre decide chi la vede. */
   onShape?: (shape: Shape, phase: ShapePhase) => void;
+  /** Area d'incantesimo in piazzamento: la forma sotto il puntatore (`null` = nulla da mostrare). Solo anteprima. */
+  onAreaPlace?: (shape: Shape | null) => void;
+  /** Clic sinistro con un'area in piazzamento: la forma da lanciare. */
+  onAreaConfirm?: (shape: Shape) => void;
+  /** Piazzamento annullato (Esc o clic destro). */
+  onAreaCancel?: () => void;
   /** La forma in costruzione e' stata annullata (Esc, cambio strumento). */
   onShapeCancel?: () => void;
   /** Tasto destro o pressione lunga: `x`, `y` in coordinate del canvas; `tokenId` se sopra un token. */

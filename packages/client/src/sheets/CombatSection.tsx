@@ -331,7 +331,7 @@ function AttacksBlock({ doc, roller, change, attacks }: SectionProps & { attacks
                         variant="gray"
                         onClick={(e) => {
                           e.stopPropagation();
-                          void roller.rollFormula(a.damage, `Danno: ${a.name}`);
+                          void roller.rollFormula(a.damage, `Danno: ${a.name}${a.damageType ? ` (${damageLabelOf(a.damageType, a.magical)})` : ""}`);
                         }}
                         aria-label={`Danno di ${a.name}, ${a.damage}`}
                       >

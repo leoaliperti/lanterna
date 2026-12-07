@@ -7,7 +7,7 @@ import { DrawTools, type WallMode } from "./drawTools";
 import type { FogBrush, FogMode } from "../fog/fogLogic";
 import { pointInProp } from "./propLogic";
 import { arrowShape, cellCenterOf, extendPath, isMeasureTool, measureLabel, measureShape, snapToCellNode, type MeasureTool } from "./measure";
-import type { Shape } from "@lanterna/shared";
+import { castAreaShape, type CastAreaKind, type Shape } from "@lanterna/shared";
 import type { MapHandlers, MapProp, MapScene, MapToken, Point, PropPatchDraft, Rect, Size, Viewport } from "./types";
 
 /**
@@ -89,6 +89,13 @@ type Gesture =
   | { kind: "propResize"; id: number; propId: string }
   | { kind: "pinch" };
 
+/** Area d'incantesimo da piazzare: segue il puntatore finché il clic sinistro la lancia o il destro/Esc la annullano. */
+export interface AreaPlacement {
+  kind: CastAreaKind;
+  /** Dimensione in unità di gioco. */
+  units: number;
+}
+
 export class MapController {
   handlers: MapHandlers = {};
   onInvalidate: () => void = () => {};
@@ -118,6 +125,8 @@ export class MapController {
   ruler: RulerState | null = null;
   /** Cerchio, cono, linea o freccia in costruzione. */
   shapeDraft: ShapeDraft | null = null;
+  /** Area d'incantesimo in piazzamento (vedi `AreaPlacement`). */
+  areaPlacement: AreaPlacement | null = null;
 
   /** Pennelli della nebbia e muri (solo GM). */
   readonly draw = new DrawTools({
@@ -280,6 +289,42 @@ export class MapController {
     return { x: this.scene?.grid.offsetX ?? 0, y: this.scene?.grid.offsetY ?? 0 };
   }
 
+  /** Imposta (o toglie, con `null`) l'area da piazzare. Non segnala un annullamento: lo fa il padre quando serve. */
+  setAreaPlacement(placement: AreaPlacement | null): void {
+    this.areaPlacement = placement;
+    this.shapeDraft = null;
+    this.onRuler(null);
+    this.invalidate();
+  }
+
+  /** Annulla il piazzamento (Esc, clic destro) e avvisa il padre. */
+  private cancelAreaPlacement(): void {
+    this.setAreaPlacement(null);
+    this.handlers.onAreaCancel?.();
+  }
+
+  /**
+   * Forma dell'area sotto il puntatore: il cerchio è centrato sul punto (agganciato alla griglia); cono e linea
+   * partono dal token selezionato, se è uno solo, altrimenti dal punto stesso, e puntano verso il mirino.
+   */
+  private areaShapeAt(m: Point): Shape | null {
+    const placement = this.areaPlacement;
+    if (!placement || !this.scene || this.cell <= 0) return null;
+    const aim = snapToCellNode(m, this.cell, this.gridOrigin());
+    const only = this.selection.size === 1 ? this.tokensById.get([...this.selection][0]!) : undefined;
+    const origin = only ? { x: only.x, y: only.y } : aim;
+    return castAreaShape(placement.kind, { origin, aim, units: placement.units, cellSize: this.cell, scale: this.scene.scale });
+  }
+
+  /** Anteprima dell'area: la forma resta in `shapeDraft` (si disegna come le misure) e va al padre come `onAreaPlace`. */
+  private previewArea(m: Point): void {
+    const shape = this.areaShapeAt(m);
+    this.shapeDraft = shape && this.scene ? { shape, text: measureLabel(shape, this.cell, this.scene.scale) } : null;
+    this.onRuler(this.shapeDraft?.text ?? null);
+    this.handlers.onAreaPlace?.(shape);
+    this.invalidate();
+  }
+
   /** Primo punto di una misura: freccia sul centro della cella, cerchio/cono/linea sul centro o sugli angoli. */
   private measureStart(tool: MeasureTool, m: Point): Point {
     if (tool === "arrow") return cellCenterOf(m, this.cell, this.gridOrigin());
@@ -335,6 +380,15 @@ export class MapController {
       return;
     }
     if (this.pointers.size > 2 || this.gesture || !this.scene) return;
+    if (this.areaPlacement) {
+      // Con un'area in piazzamento il clic sinistro la lancia, il destro la annulla: nient'altro.
+      if (e.button === 2) this.cancelAreaPlacement();
+      else if (e.button === 0) {
+        const shape = this.areaShapeAt(this.toMap(p));
+        if (shape) this.handlers.onAreaConfirm?.(shape);
+      }
+      return;
+    }
 
     const touchLike = e.type !== "mouse";
     if (e.button === 2) {
@@ -419,6 +473,10 @@ export class MapController {
     if (!g && this.scene && this.scene.role === "gm" && this.isDrawTool()) {
       this.draw.terrain = this.tool === "terrain";
       this.draw.move(this.drawKind(), e, this.toMap(p));
+      return;
+    }
+    if (!g && this.scene && this.areaPlacement) {
+      this.previewArea(this.toMap(p));
       return;
     }
     if (!g && this.scene) this.updateHover(this.toMap(p));
@@ -807,6 +865,10 @@ export class MapController {
       case "P":
         return this.toggleMeasure("ping");
       case "Escape": {
+        if (this.areaPlacement) {
+          this.cancelAreaPlacement();
+          return true;
+        }
         if (this.isDrawTool()) {
           if (!this.draw.cancel()) this.setTool("select");
           this.onToolState(this.toolState);
