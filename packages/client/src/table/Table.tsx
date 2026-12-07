@@ -14,7 +14,7 @@ import { ACTION_LABELS, actionForKey, isTypingTarget, type ActionKind } from "..
 import { TargetsPanel } from "../combat/TargetsPanel";
 import { useCombatFeed } from "../combat/useCombatFeed";
 import { EmptyState } from "../screens/EmptyState";
-import { SheetWorkspace, SheetsPanel, SheetsProvider } from "../sheets";
+import { SheetWorkspace, SheetsPanel, SheetsProvider, TokenRollsSheet } from "../sheets";
 import { LibraryPanel } from "../library/LibraryPanel";
 import { useCommands, useRealtimeState } from "../realtime/RealtimeProvider";
 import { ChatLive, ChatPanel, ChatProvider, DiceOverlay, useChat, useChatShortcuts, useChatStore } from "../chat";
@@ -144,6 +144,7 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
   const [editor, setEditor] = useState<{ open: boolean; tokenId: string | null }>({ open: false, tokenId: null });
   const [sceneForm, setSceneForm] = useState<"create" | "edit" | null>(null);
   const [action, setAction] = useState<ActionRequest | null>(null);
+  const [rollsTokenId, setRollsTokenId] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; tokenId: string } | null>(null);
   const mapRef = useRef<MapCanvasHandle>(null);
   const chatStore = useChatStore();
@@ -472,6 +473,11 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
                   {selectedToken.hidden ? "Rivela" : "Nascondi"}
                 </Button>
               ) : null}
+              {selectedToken ? (
+                <Button variant="gray" size="sm" icon={<Swords size={16} />} onClick={() => setRollsTokenId(selectedToken.id)}>
+                  Tiri
+                </Button>
+              ) : null}
               {perms.isGm ? <ActionButtons onAction={(kind) => openAction(kind, selected)} /> : null}
             </Material>
           ) : null}
@@ -511,6 +517,7 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
               openAction("effect", [id]);
             }}
           />
+          <TokenRollsSheet token={view.tokens.find((t) => t.id === rollsTokenId) ?? null} onClose={() => setRollsTokenId(null)} />
           <ActionSheet view={view} cellSize={scene?.grid.cellSize ?? 70} request={action} onClose={() => setAction(null)} />
           <PointMenu position={menu ? { x: menu.x, y: menu.y } : null} label="Azioni sul token" items={menuItems()} onClose={() => setMenu(null)} />
           <SceneForm
