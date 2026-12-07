@@ -59,7 +59,10 @@
   box-shadow: 0 0.5px 0 var(--separator);
   border-radius: 0;
 }
-.a-topbar__title { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; line-height: 1.15; }
+/* Nome della campagna e, alla sua destra, orologio e combattimento sulla stessa riga (la barra non cresce in altezza). */
+.a-topbar__title { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-2); min-width: 0; line-height: 1.15; }
+.a-topbar__name { display: grid; grid-template-columns: minmax(0, 1fr); flex: 0 1 auto; min-width: 0; }
+.a-topbar__title > :not(.a-topbar__name) { flex: 0 0 auto; }
 .a-topbar__campaign { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .a-topbar__switch { display: inline-flex; align-items: center; gap: 0.25rem; min-width: 0; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .a-topbar__actions { display: flex; align-items: center; gap: var(--space-1); }

@@ -124,8 +124,12 @@ describe("schede: client contro server reale", () => {
     const tokensOf = () => gm.client.getState().view!.tokens;
 
     const own = (await rest(t.p1.cookie, "GET", `/${rec.id}`)).json() as SheetRecord;
-    const hurt = { ...own.doc, sheet: { ...own.doc.sheet, hp: { ...own.doc.sheet.hp, current: 3 }, conditions: ["poisoned" as const] } };
-    expect((await rest(t.p1.cookie, "PUT", `/${rec.id}`, { version: own.version, doc: hurt })).status).toBe(200);
+    // Le condizioni le decide il GM (il giocatore non le cambia dalla scheda); il giocatore si fa male.
+    const byGm = { ...own.doc, sheet: { ...own.doc.sheet, conditions: ["poisoned" as const] } };
+    expect((await rest(t.gm.cookie, "PUT", `/${rec.id}`, { version: own.version, doc: byGm })).status).toBe(200);
+    const fresh = (await rest(t.p1.cookie, "GET", `/${rec.id}`)).json() as SheetRecord;
+    const hurt = { ...fresh.doc, sheet: { ...fresh.doc.sheet, hp: { ...fresh.doc.sheet.hp, current: 3 } } };
+    expect((await rest(t.p1.cookie, "PUT", `/${rec.id}`, { version: fresh.version, doc: hurt })).status).toBe(200);
 
     const updates = planTokenSync(await listFor(), tokensOf());
     expect(updates).toHaveLength(1);

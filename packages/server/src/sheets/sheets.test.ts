@@ -101,6 +101,20 @@ describe("matrice ruolo x azione", () => {
     expect((await call("gm", "GET", `/${hero2.id}`)).json<SheetRecord>().name).toBe("Eroe Due");
   });
 
+  it("giocatore: non cambia né imposta le condizioni della scheda (solo il GM)", async () => {
+    const { hero1 } = await seed();
+    const withCond = { ...hero1.doc, sheet: { ...hero1.doc.sheet, conditions: ["prone"] } };
+    expect((await call("p1", "PUT", `/${hero1.id}`, { version: hero1.version, doc: withCond })).statusCode).toBe(403);
+    const withExh = { ...hero1.doc, sheet: { ...hero1.doc.sheet, exhaustion: 2 } };
+    expect((await call("p1", "PUT", `/${hero1.id}`, { version: hero1.version, doc: withExh })).statusCode).toBe(403);
+    expect((await call("p1", "POST", "", { kind: "pc", doc: withCond })).statusCode).toBe(403);
+    // Il GM può cambiarle, e il giocatore può ancora modificare il resto della scheda.
+    expect((await call("gm", "PUT", `/${hero1.id}`, { version: hero1.version, doc: withCond })).statusCode).toBe(200);
+    const after = (await call("gm", "GET", `/${hero1.id}`)).json<SheetRecord>();
+    const notes = { ...after.doc, extras: { ...after.doc.extras, notes: "note" } };
+    expect((await call("p1", "PUT", `/${hero1.id}`, { version: after.version, doc: notes })).statusCode).toBe(200);
+  });
+
   it("giocatore: non cambia proprietario né token, non crea mostri né schede per altri", async () => {
     const { hero1 } = await seed();
     expect((await call("p1", "PUT", `/${hero1.id}`, { version: hero1.version, ownerUserId: t.p2.id })).statusCode).toBe(403);

@@ -51,6 +51,7 @@ export const MESSAGES = {
   combatStarted: "combattimento già avviato",
   participantNotFound: "partecipante non trovato",
   effectNotFound: "effetto non trovato",
+  effectMinutesInCombat: "in combattimento la durata si conta in round",
   groupNotFound: "gruppo non trovato",
   badTarget: "bersaglio non valido",
   firstTurn: "già al primo turno",

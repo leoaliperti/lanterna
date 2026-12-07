@@ -56,8 +56,8 @@ interface ActiveDie {
 
 const v3 = (v: Vec3) => new Vector3(v[0], v[1], v[2]);
 
-/** Elevazione della camera sul tavolo dei dadi, in gradi (prima ~49). */
-const CAMERA_ELEVATION_DEG = 30;
+/** Angolo della camera dalla verticale, in gradi: quasi dall'alto, come si guarda un tavolo (prima 30 dall'orizzonte). */
+const CAMERA_FROM_VERTICAL_DEG = 30;
 
 export class DiceScene {
   private readonly renderer: WebGLRenderer;
@@ -88,8 +88,8 @@ export class DiceScene {
     // Vista quasi di profilo sul tavolo (elevazione 30 gradi, la stessa distanza di prima): il piano dei dadi
     // non è più quasi perpendicolare allo schermo.
     const dist = Math.hypot(8.5, 7.5);
-    const elevation = (CAMERA_ELEVATION_DEG * Math.PI) / 180;
-    this.camera.position.set(0, dist * Math.sin(elevation), dist * Math.cos(elevation));
+    const fromVertical = (CAMERA_FROM_VERTICAL_DEG * Math.PI) / 180;
+    this.camera.position.set(0, dist * Math.cos(fromVertical), dist * Math.sin(fromVertical));
     this.camera.lookAt(0, 0, 0);
     this.scene.add(new AmbientLight(0xffffff, 0.6));
     const key = new DirectionalLight(0xffffff, 1.2);

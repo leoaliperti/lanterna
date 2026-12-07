@@ -153,8 +153,10 @@ export function TableFrame({
       </a>
       <header className="a-topbar l-material l-material--regular">
         <div className="a-topbar__title">
-          <span className="a-topbar__app t-caption1 a-muted">Lanterna</span>
-          <CampaignSwitcher title={title} />
+          <div className="a-topbar__name">
+            <span className="a-topbar__app t-caption1 a-muted">Lanterna</span>
+            <CampaignSwitcher title={title} />
+          </div>
           {badge}
         </div>
         <div className="a-topbar__actions">

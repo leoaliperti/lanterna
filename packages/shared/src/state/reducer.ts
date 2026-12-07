@@ -30,6 +30,7 @@ import { WallSchema } from "./walls.js";
 import { PropSchema, type Prop, type PropPatch } from "./props.js";
 import type { WallPatch } from "./commands.js";
 import { DEFAULT_CLOCK, combatOf, fogOf, propsOf, wallsOf } from "./schema.js";
+import { hasEnded, type GameTime } from "./effect-time.js";
 import {
   done,
   findScene,
@@ -40,7 +41,7 @@ import {
   type ApplyResult,
 } from "./reducer-util.js";
 import { Tick, applyCombatCommand, playerMoveInCombat, removeParticipant, writeCombat } from "./combat-reducer.js";
-import { damagePatch, healPatch, resolveTarget, tempHpPatch, withCondition, withoutCondition } from "./combat-ops.js";
+import { damagePatch, dropEffect, healPatch, resolveTarget, tempHpPatch, withCondition, withEffects, withoutCondition } from "./combat-ops.js";
 import { DEAD_CONDITION, derivedEffectId, type Combat, type Effect, type GroupAction } from "./combat.js";
 
 /**
@@ -62,7 +63,8 @@ import { DEAD_CONDITION, derivedEffectId, type Combat, type Effect, type GroupAc
 export type { ApplyResult };
 
 /** Campi di un token che il proprietario (giocatore) può modificare con `token.update`. */
-export const PLAYER_EDITABLE_TOKEN_FIELDS: readonly (keyof TokenPatch)[] = ["conditions"];
+// Nessun campo: le condizioni dei token (e gli effetti che le applicano) sono solo del GM.
+export const PLAYER_EDITABLE_TOKEN_FIELDS: readonly (keyof TokenPatch)[] = [];
 
 export function applyCommand(state: CampaignState, command: unknown, actor: Actor): ApplyResult {
   const parsed = CommandSchema.safeParse(command);
@@ -340,11 +342,14 @@ function apply(state: CampaignState, cmd: Command, actor: Actor): ApplyResult {
       const before = state.clock ?? DEFAULT_CLOCK;
       const after = { day: cmd.day ?? before.day, minute: cmd.minute ?? before.minute };
       if (after.day === before.day && after.minute === before.minute) return done(state, state, [], []);
+      // Gli effetti fuori dal combattimento scadono quando l'orologio li raggiunge (anche saltando avanti).
+      const swept = expireTimedEffects(state.tokens, after);
+      const tokens = swept.tokens.length ? state.tokens.map((t) => swept.tokens.find((n) => n.id === t.id) ?? t) : state.tokens;
       return done(
         state,
-        { ...state, clock: after },
-        [{ type: "clock", before, after }],
-        [{ type: "clock.set", day: before.day, minute: before.minute }],
+        { ...state, clock: after, tokens },
+        [{ type: "clock", before, after }, ...swept.changes.map(([b, a]) => tokenChange(state, b, a))],
+        [{ type: "clock.set", day: before.day, minute: before.minute }, ...swept.inverse],
       );
     }
     case "scene.activate": {
@@ -614,7 +619,8 @@ function apply(state: CampaignState, cmd: Command, actor: Actor): ApplyResult {
   }
 }
 
-const PLAYER_GROUP_ACTIONS: readonly GroupAction["kind"][] = ["move", "addCondition", "removeCondition"];
+// Il giocatore sposta i propri token; condizioni ed effetti restano del GM.
+const PLAYER_GROUP_ACTIONS: readonly GroupAction["kind"][] = ["move"];
 
 /** Traduce un'azione di gruppo nel comando per un singolo token (o `null` se per lui non cambia nulla). */
 function expandAction(action: GroupAction, t: Token): Command | null {
@@ -650,6 +656,28 @@ function withoutDifficult(scene: Scene): Scene {
   const copy: Scene = { ...scene };
   delete copy.difficult;
   return copy;
+}
+
+/**
+ * Effetti fuori dal combattimento arrivati a scadenza sull'orologio `now`: li toglie (e toglie la condizione che
+ * avevano aggiunto). Restituisce i token cambiati, le coppie prima/dopo e i comandi che ripristinano tutto.
+ */
+function expireTimedEffects(tokens: readonly Token[], now: GameTime): { tokens: Token[]; changes: [Token, Token][]; inverse: Command[] } {
+  const out: Token[] = [];
+  const changes: [Token, Token][] = [];
+  const inverse: Command[] = [];
+  for (const t of tokens) {
+    const expired = (t.effects ?? []).filter((e) => e.until !== undefined && hasEnded(e.until, now));
+    if (expired.length === 0) continue;
+    let effects: Effect[] = [...(t.effects ?? [])];
+    let conditions = t.conditions;
+    for (const e of expired) ({ effects, conditions } = dropEffect(effects, conditions, e));
+    const next = withEffects(t, effects, conditions);
+    out.push(next);
+    changes.push([t, next]);
+    inverse.push({ type: "token.update", tokenId: t.id, patch: { effects: t.effects ?? [], conditions: t.conditions } });
+  }
+  return { tokens: out, changes, inverse };
 }
 
 function hasDeadCondition(token: Token): boolean {

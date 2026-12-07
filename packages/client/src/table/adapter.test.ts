@@ -105,14 +105,14 @@ describe("permessi di UX (il server resta l'autorita')", () => {
     expect(p.canEditFields(t)).toEqual({ all: true, conditions: true });
   });
 
-  it("il giocatore proprietario puo' spostare e cambiare le condizioni del proprio token, non il resto", () => {
+  it("il giocatore proprietario puo' spostare il proprio token, non cambiarne le condizioni", () => {
     const view = viewFor(state, luca);
     const p = permissionsFor(view);
     const mine = view.tokens.find((x) => x.id === "pg-luca")!;
     const other = view.tokens.find((x) => x.id === "pg-sara")!;
     expect(p).toMatchObject({ isGm: false, canManageScenes: false, canCreateTokens: false, canSeeGmNotes: false });
     expect(p.canMoveToken(mine)).toBe(true);
-    expect(p.canEditFields(mine)).toEqual({ all: false, conditions: true });
+    expect(p.canEditFields(mine)).toEqual({ all: false, conditions: false });
     expect(p.canOpenEditor(mine)).toBe(true);
     expect(p.canMoveToken(other)).toBe(false);
     expect(p.canOpenEditor(other)).toBe(false);

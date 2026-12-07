@@ -222,6 +222,7 @@ export function projectEffects(effects: readonly Effect[], viewer: Actor): Effec
       timing: e.timing,
       secret: e.secret,
       turnOf: e.turnOf,
+      ...(e.until ? { until: e.until } : {}),
     }));
   }
   return effects
@@ -232,6 +233,7 @@ export function projectEffects(effects: readonly Effect[], viewer: Actor): Effec
       condition: e.condition ? { id: e.condition.id, name: e.condition.name } : null,
       remaining: e.remaining,
       timing: e.timing,
+      ...(e.until ? { until: e.until } : {}),
     }));
 }
 

@@ -175,14 +175,9 @@ describe("token.create / token.delete", () => {
 });
 
 describe("token.update", () => {
-  it("il proprietario aggiorna le proprie condizioni", () => {
-    const r = ok(
-      applyCommand(baseState(), { type: "token.update", tokenId: "tok-p1", patch: { conditions: [] } }, P1),
-    );
-    expect(tok(r.state, "tok-p1")!.conditions).toEqual([]);
-    expect(r.inverse).toEqual([
-      { type: "token.update", tokenId: "tok-p1", patch: { conditions: [{ id: "poisoned", name: "Avvelenato" }] } },
-    ]);
+  it("il proprietario non cambia le proprie condizioni: solo il GM", () => {
+    const r = applyCommand(baseState(), { type: "token.update", tokenId: "tok-p1", patch: { conditions: [] } }, P1);
+    expect(r).toMatchObject({ ok: false, error: { code: "FORBIDDEN" } });
   });
   it("normalizza la rotazione", () => {
     const r = ok(applyCommand(baseState(), { type: "token.update", tokenId: "tok-orc", patch: { rotation: -45 } }, GM));

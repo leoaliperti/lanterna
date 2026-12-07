@@ -8,7 +8,7 @@ import { cellsOfShape, terrainCommands } from "../map/terrain";
 import { wallAddCommand, wallRemoveCommand, wallUpdateCommand } from "../fog/wallLogic";
 import { Button, IconButton, Material, PointMenu, Spinner, useToast, type MenuItemSpec } from "../ui";
 import { ActionButtons } from "../combat/ActionButtons";
-import { ActionSheet, type ActionRequest } from "../combat/ActionSheet";
+import { ActionSheet, isInCombat, type ActionRequest } from "../combat/ActionSheet";
 import { InitiativePrompt } from "../combat/InitiativePrompt";
 import { DeathSavePrompt } from "../combat/DeathSavePrompt";
 import { addTokenCommand, combatOf, tokensToAdd, turnTokenId } from "../combat/combatLogic";
@@ -256,9 +256,12 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
 
   const selectedToken = selected.length === 1 ? (view.tokens.find((t) => t.id === selected[0]) ?? null) : null;
 
-  const openAction = useCallback((kind: ActionKind, tokenIds: readonly string[]) => {
-    if (tokenIds.length > 0) setAction({ kind, tokenIds });
-  }, []);
+  const openAction = useCallback(
+    (kind: ActionKind, tokenIds: readonly string[], conditionId?: string) => {
+      if (tokenIds.length > 0) setAction({ kind, tokenIds, conditionId, inCombat: isInCombat(view, tokenIds) });
+    },
+    [view]
+  );
   // Scorciatoie delle azioni (solo GM, con il focus sulla mappa e almeno un token selezionato).
   const onMapKey = (key: string): boolean => {
     if (!perms.isGm || selected.length === 0 || isTypingTarget(document.activeElement)) return false;
@@ -566,9 +569,9 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
             tokenId={editor.tokenId}
             open={editor.open}
             onOpenChange={(open) => setEditor((e) => ({ ...e, open }))}
-            onAddEffect={(id) => {
+            onAddEffect={(id, conditionId) => {
               setEditor((e) => ({ ...e, open: false }));
-              openAction("effect", [id]);
+              openAction("effect", [id], conditionId);
             }}
           />
           <ActionSheet view={view} cellSize={scene?.grid.cellSize ?? 70} request={action} onClose={() => setAction(null)} />

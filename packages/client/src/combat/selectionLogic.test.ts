@@ -137,8 +137,16 @@ describe("effetti", () => {
     expect(validateEffectDraft({ ...emptyEffectDraft(), name: "x", duration: "" }).duration).toBeNull();
   });
 
+  it("durata fuori dal combattimento: minuti di gioco, niente round", () => {
+    const input = effectInput("e2", { name: "Benedizione", conditionId: null, unit: "minutes", duration: "30", timing: "end", anchorTokenId: null, secret: false });
+    expect(input).toMatchObject({ minutes: 30, remaining: null });
+    expect(effectInput("e3", { name: "Benedizione", conditionId: null, unit: "minutes", duration: "", timing: "end", anchorTokenId: null, secret: false })).not.toHaveProperty("minutes");
+    expect(validateEffectDraft({ ...emptyEffectDraft("minutes"), name: "x", duration: "5000" }).duration).toBeNull();
+    expect(validateEffectDraft({ ...emptyEffectDraft("rounds"), name: "x", duration: "5000" }).duration).toBeTruthy();
+  });
+
   it("costruisce l'effetto con condizione, ancora e durata", () => {
-    const input = effectInput("e1", { name: " Bruciatura ", conditionId: "poisoned", duration: "3", timing: "start", anchorTokenId: "mago", secret: true });
+    const input = effectInput("e1", { name: " Bruciatura ", conditionId: "poisoned", unit: "rounds", duration: "3", timing: "start", anchorTokenId: "mago", secret: true });
     expect(input).toEqual({
       id: "e1",
       name: "Bruciatura",

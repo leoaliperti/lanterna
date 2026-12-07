@@ -24,11 +24,14 @@ import {
 import { Alert, Badge, Button, IconButton, List, ListRow, Picker, ProgressView, Stepper, TextField, Toggle } from "../ui";
 import { CONDITION_LABELS } from "../table/conditions";
 import { NumInput, bonusLabel, type SectionProps } from "./fields";
+import { useSheets } from "./SheetsProvider";
 import { ABILITY_LABEL, applySheetOp, firstDie, matchesQuery, modeNote, naturalD20, newId, rollTargetFor, signed } from "./sheetLogic";
 
 /** Combattimento: CA, iniziativa, PF, dadi vita, tiri contro la morte, condizioni, attacchi e riposi. */
 export function CombatSection(props: SectionProps) {
   const { doc, derived, roller, change, query } = props;
+  // Condizioni ed esaurimento li decide il GM: al giocatore si mostrano, non si cambiano.
+  const { isGm } = useSheets();
   const engine = engineSheet(doc);
   const hp = hpStateOf(engine.sheet, engine.content);
   const [amount, setAmount] = useState(1);
@@ -186,13 +189,13 @@ export function CombatSection(props: SectionProps) {
         {show("Esaurimento") ? (
           <div className="s-row">
             <span className="s-row__grow">Esaurimento: livello {doc.sheet.exhaustion}</span>
-            <Stepper
+            {isGm ? <Stepper
               label="Esaurimento"
               value={doc.sheet.exhaustion}
               min={0}
               max={MAX_EXHAUSTION}
               onValueChange={(n) => change((d) => applySheetOp(d, (s) => setExhaustion(s, n)))}
-            />
+            /> : null}
           </div>
         ) : null}
         <div className="s-chips" role="group" aria-label="Condizioni attive">
@@ -204,6 +207,7 @@ export function CombatSection(props: SectionProps) {
                 type="button"
                 className="s-chip"
                 aria-pressed={on}
+                disabled={!isGm}
                 onClick={() => change((d) => applySheetOp(d, (s) => (on ? removeCondition(s, c) : addCondition(s, c))))}
               >
                 {CONDITION_LABELS[c]}

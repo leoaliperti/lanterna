@@ -35,6 +35,8 @@ export const LIMITS = {
   /** Combattimento (M7). */
   maxEffectsPerToken: 16,
   maxEffectRounds: 1000,
+  /** Durata di un effetto fuori dal combattimento, in minuti di gioco (30 giorni). */
+  maxEffectMinutes: 60 * 24 * 30,
   maxParticipants: 200,
   maxRound: 100_000,
   initiativeMin: -1000,

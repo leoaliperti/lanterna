@@ -18,6 +18,7 @@ import {
   getRow,
   insertSheet,
   listSheets,
+  readDoc,
   recordOf,
   tokenLinkedTo,
   updateSheet,
@@ -80,6 +81,8 @@ export async function sheetRoutes(app: FastifyInstance, hub: Hub) {
 
   const notFound = (reply: FastifyReply) => reply.code(404).send({ error: "Scheda inesistente" });
   const forbidden = (reply: FastifyReply, message: string) => reply.code(403).send({ error: message, code: "FORBIDDEN" });
+  /** Condizioni e esaurimento: li decide il GM (la scheda del giocatore non li cambia). */
+  const conditionsKey = (doc: SheetDoc) => JSON.stringify([doc.sheet.conditions, doc.sheet.exhaustion]);
   const invalid = (reply: FastifyReply, issues: { path: string; message: string }[]) =>
     reply.code(400).send({ error: "Scheda non valida", code: "INVALID", issues });
 
@@ -154,6 +157,9 @@ export async function sheetRoutes(app: FastifyInstance, hub: Hub) {
       }
       const parsed = parseDoc(body.doc);
       if (!parsed.ok) return invalid(reply, parsed.issues);
+      if (!viewer.isGm && (parsed.doc.sheet.conditions.length > 0 || parsed.doc.sheet.exhaustion > 0)) {
+        return forbidden(reply, "Solo il GM imposta le condizioni");
+      }
 
       const ownerUserId = viewer.isGm ? (body.ownerUserId ?? null) : viewer.userId;
       if (body.kind !== "pc" && ownerUserId) return invalid(reply, [{ path: "ownerUserId", message: "Un PNG o un mostro non ha un proprietario" }]);
@@ -200,6 +206,9 @@ export async function sheetRoutes(app: FastifyInstance, hub: Hub) {
       if (body.doc !== undefined) {
         const parsed = parseDoc(body.doc);
         if (!parsed.ok) return invalid(reply, parsed.issues);
+        if (!viewer.isGm && conditionsKey(parsed.doc) !== conditionsKey(readDoc(row))) {
+          return forbidden(reply, "Solo il GM cambia le condizioni");
+        }
         doc = parsed.doc;
       }
       if (body.ownerUserId) {

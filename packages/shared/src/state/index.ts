@@ -13,6 +13,7 @@ export * from "./reducer.js";
 export * from "./history.js";
 export * from "./invariants.js";
 export * from "./combat.js";
+export * from "./effect-time.js";
 export * from "./combat-ops.js";
 export * from "./shapes.js";
 export * from "./gameLog.js";

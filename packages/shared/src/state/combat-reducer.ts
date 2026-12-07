@@ -11,11 +11,12 @@ import {
 } from "./combat.js";
 import { dropEffect, withCondition, withEffects } from "./combat-ops.js";
 import { movementCost } from "./movement.js";
+import { addMinutes } from "./effect-time.js";
 import { replaying } from "./replay.js";
 import { err, MESSAGES } from "./errors.js";
 import { deepEqual } from "./filter.js";
 import { done, findScene, replaceToken, tokenChange, type ApplyResult } from "./reducer-util.js";
-import { LIMITS, combatOf, fogOf, wallsOf, type Actor, type CampaignState, type Scene, type Token } from "./schema.js";
+import { DEFAULT_CLOCK, LIMITS, combatOf, fogOf, wallsOf, type Actor, type CampaignState, type Scene, type Token } from "./schema.js";
 import { isGm } from "./view.js";
 
 /**
@@ -500,6 +501,11 @@ function effectCommand(state: CampaignState, cmd: EffectCmd): ApplyResult {
         const anchor = state.tokens.find((t) => t.id === input.turnOf);
         if (!anchor || anchor.sceneId !== token.sceneId) return err("INVALID", MESSAGES.unknownTurnOf);
       }
+      // Durata: in combattimento si conta in round (che scalano coi turni); fuori si conta in minuti di gioco
+      // e l'effetto ricorda l'istante di scadenza. Senza durata = senza scadenza, in entrambi i casi.
+      const { minutes, ...rest } = input;
+      const inCombat = (state.combats ?? []).some((c) => c.sceneId === token.sceneId);
+      if (inCombat && minutes !== undefined) return err("INVALID", MESSAGES.effectMinutesInCombat);
       let conditions = token.conditions;
       let addedCondition = false;
       if (input.condition && !conditions.some((c) => c.id === input.condition!.id)) {
@@ -507,7 +513,9 @@ function effectCommand(state: CampaignState, cmd: EffectCmd): ApplyResult {
         if (conditions === token.conditions) return err("INVALID", MESSAGES.tooMany);
         addedCondition = true;
       }
-      return commit(withEffects(token, [...old.effects, { ...input, addedCondition }], conditions));
+      const until = minutes !== undefined ? addMinutes(state.clock ?? DEFAULT_CLOCK, minutes) : undefined;
+      const effect: Effect = { ...rest, addedCondition, ...(until ? { until } : {}) };
+      return commit(withEffects(token, [...old.effects, effect], conditions));
     }
 
     case "effect.update": {

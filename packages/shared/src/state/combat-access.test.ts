@@ -141,14 +141,11 @@ describe("matrice dei permessi (M7)", () => {
     const own = { kind: "tokens", tokenIds: ["tok-p1"] };
     const sc = (s: CampaignState, target: unknown, action: unknown, who: Actor) => applyCommand(s, { type: "group.apply", target, action }, who);
 
-    it("può muovere e cambiare le condizioni dei propri token", () => {
+    it("può muovere i propri token, ma non cambiarne le condizioni (solo GM)", () => {
       const moved = sc(base, own, { kind: "move", dx: 70, dy: 0 }, P1);
       expect(moved.ok).toBe(true);
-      const cond = sc(base, own, { kind: "addCondition", condition: { id: "prone", name: "Prono" } }, P1);
-      expect(cond.ok).toBe(true);
-      if (cond.ok) expect(cond.state.tokens.find((t) => t.id === "tok-p1")!.conditions.map((c) => c.id)).toContain("prone");
-      const rem = sc(base, own, { kind: "removeCondition", conditionId: "poisoned" }, P1);
-      expect(rem.ok).toBe(true);
+      expect(sc(base, own, { kind: "addCondition", condition: { id: "prone", name: "Prono" } }, P1)).toMatchObject({ error: { code: "FORBIDDEN" } });
+      expect(sc(base, own, { kind: "removeCondition", conditionId: "poisoned" }, P1)).toMatchObject({ error: { code: "FORBIDDEN" } });
     });
 
     it("non può muovere o cambiare i token altrui, né quelli nascosti", () => {

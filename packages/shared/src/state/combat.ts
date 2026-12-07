@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { IdSchema, LIMITS } from "./limits.js";
+import { GameTimeSchema } from "./effect-time.js";
 
 /**
  * Combattimento (M7): iniziativa, effetti temporanei, gruppi di token e azioni di gruppo.
@@ -40,11 +41,20 @@ export const EffectInputSchema = z.strictObject({
   turnOf: IdSchema.nullable(),
   /** Segreto: lo vede solo il GM (come le note). */
   secret: z.boolean(),
+  /**
+   * Durata in minuti di gioco, solo fuori dal combattimento (con `remaining` = null). Il server la
+   * trasforma in `until` (istante di scadenza sull'orologio della campagna) e non la salva.
+   */
+  minutes: z.number().int().min(1).max(LIMITS.maxEffectMinutes).optional(),
 });
 export type EffectInput = z.infer<typeof EffectInputSchema>;
 
 /** Effetto salvato nel token: in più ricorda se la condizione l'ha aggiunta lui (e quindi la toglie alla scadenza). */
-export const EffectSchema = EffectInputSchema.extend({ addedCondition: z.boolean() });
+export const EffectSchema = EffectInputSchema.omit({ minutes: true }).extend({
+  addedCondition: z.boolean(),
+  /** Scadenza fuori dal combattimento, sull'orologio di gioco. */
+  until: GameTimeSchema.optional(),
+});
 export type Effect = z.infer<typeof EffectSchema>;
 
 export const EffectsSchema = z
@@ -63,6 +73,8 @@ export const EffectViewSchema = z.strictObject({
   secret: z.boolean().optional(),
   /** Solo GM. */
   turnOf: IdSchema.nullable().optional(),
+  /** Scadenza fuori dal combattimento (visibile a tutti: è tempo di gioco). */
+  until: GameTimeSchema.optional(),
 });
 export type EffectView = z.infer<typeof EffectViewSchema>;
 
