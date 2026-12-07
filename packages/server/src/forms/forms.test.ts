@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PDFDocument } from "pdf-lib";
-import { createCampaignAs, createTable, type Table } from "../test/campaign.js";
+import { createCampaignAs, createTable, setRoleAs, type Table } from "../test/campaign.js";
 import { ORIGIN, createTestApp, loginAs, type TestContext } from "../test/helpers.js";
 import { multipart } from "../test/images.js";
 
@@ -47,6 +47,20 @@ describe("modulo sopra il PDF del GM: permessi", () => {
     expect((await call(undefined, "GET", "/pdf")).statusCode).toBe(401);
     expect((await call(undefined, "PUT", "", { name: "x", fields: [] })).statusCode).toBe(401);
     expect((await call(undefined, "DELETE", "")).statusCode).toBe(401);
+  });
+
+  it("admin globale che non è GM della campagna: 403 su carica, modifica ed elimina", async () => {
+    const admin = await loginAs(ctx.app, "admin");
+    expect((await upload(admin.cookie, await pdf(1))).statusCode).toBe(403);
+    expect((await call(admin.cookie, "PUT", "", { name: "x", fields: [] })).statusCode).toBe(403);
+    expect((await call(admin.cookie, "DELETE", "")).statusCode).toBe(403);
+  });
+
+  it("un GM della campagna che non è admin globale carica e modifica il modulo", async () => {
+    await setRoleAs(ctx, t.gm.cookie, t.campaignId, t.p1.id, "admin");
+    expect((await upload(t.p1.cookie, await pdf(1))).statusCode).toBe(201);
+    expect((await call(t.p1.cookie, "PUT", "", { name: "Nuovo nome", fields: [] })).statusCode).toBe(200);
+    expect((await call(t.p1.cookie, "DELETE", "")).statusCode).toBe(204);
   });
 
   it("solo il GM carica, modifica ed elimina il PDF", async () => {

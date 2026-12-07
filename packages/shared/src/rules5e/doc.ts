@@ -256,6 +256,8 @@ export interface SheetSnapshot {
   exhaustion: number;
   /** Resistenze, immunita e vulnerabilita: il token collegato le copia per il danno del server. */
   damageResponse: DamageResponse;
+  /** Scurovisione in piedi: il GM la copia sulla vista del token collegato (vede al buio entro questo raggio). */
+  darkvision: number;
 }
 
 export function snapshotOf(doc: SheetDoc): SheetSnapshot {
@@ -271,6 +273,7 @@ export function snapshotOf(doc: SheetDoc): SheetSnapshot {
     conditions: [...sheet.conditions, ...(sheet.exhaustion > 0 ? ["exhaustion"] : [])],
     exhaustion: sheet.exhaustion,
     damageResponse: sheet.damageResponse,
+    darkvision: sheet.senses.darkvision,
   };
 }
 

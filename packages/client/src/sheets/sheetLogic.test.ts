@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { blankDoc, damageSheet, deriveDoc, parseSheetDoc, type SheetDoc, type SheetSummary, type TokenView } from "@lanterna/shared";
+import { blankDoc, damageSheet, deriveDoc, parseSheetDoc, sightSourceOf, type SheetDoc, type SheetSummary, type TokenView } from "@lanterna/shared";
 import { itemFromContent, spellFromContent } from "./fromContent";
-import { applySheetOp, formulaOf, matchesQuery, normalize, planTokenSync, rollTargetFor, signed } from "./sheetLogic";
+import { applySheetOp, formulaOf, matchesQuery, normalize, planTokenSync, rollTargetFor, signed, visionFromSheet } from "./sheetLogic";
 
 /* Dati FITTIZI: nessun contenuto di manuali. */
 
@@ -85,6 +85,7 @@ describe("sincronizzazione scheda -> token", () => {
     hp: { current: 8, max: 8, temp: 0 },
     conditions: [],
     exhaustion: 0,
+    darkvision: 0,
     ...over
   });
   const token = (over: Partial<TokenView> = {}) =>
@@ -112,6 +113,34 @@ describe("sincronizzazione scheda -> token", () => {
 
   it("se token e scheda coincidono non si scrive nulla", () => {
     expect(planTokenSync([sheet({ hp: { current: 8, max: 8, temp: 0 } })], [token({ health: { current: 8, max: 8, temp: 0 } })])).toEqual([]);
+  });
+
+  it("la scurovisione della scheda arriva alla vista del token e lascia il resto della vista", () => {
+    const r = planTokenSync([sheet({ darkvision: 60 })], [token({ vision: { range: 30, darkvision: 0, bright: 5, dim: 5 } })]);
+    expect(r).toHaveLength(1);
+    expect(r[0]!.patch.vision).toEqual({ range: 30, darkvision: 60, bright: 5, dim: 5 });
+    // Una volta allineato non si riscrive più.
+    expect(planTokenSync([sheet({ darkvision: 60 })], [token({ vision: r[0]!.patch.vision })])).toEqual([]);
+  });
+
+  it("un token senza vista riceve una vista solo se la scheda ha scurovisione", () => {
+    expect(planTokenSync([sheet({ darkvision: 0 })], [token({ vision: null })])).toEqual([]);
+    const r = planTokenSync([sheet({ darkvision: 120 })], [token({ vision: null })]);
+    expect(r[0]!.patch.vision).toEqual({ range: null, darkvision: 120, bright: 0, dim: 0 });
+  });
+
+  it("senza scheda collegata la vista del token resta quella impostata a mano", () => {
+    const vision = { range: null, darkvision: 10, bright: 0, dim: 0 };
+    expect(planTokenSync([sheet({ tokenId: null, darkvision: 60 })], [token({ vision })])).toEqual([]);
+    expect(planTokenSync([sheet({ tokenId: "assente", darkvision: 60 })], [token({ vision })])).toEqual([]);
+  });
+
+  it("la luce usa la scurovisione copiata dalla scheda", () => {
+    const [update] = planTokenSync([sheet({ darkvision: 60 })], [token({ x: 100, y: 200, vision: null })]);
+    const moved = { x: 100, y: 200, vision: update!.patch.vision };
+    // 10 pixel per piede: 60 piedi di scurovisione = 600 pixel.
+    expect(sightSourceOf(moved, 10)).toEqual({ x: 100, y: 200, radius: 600 });
+    expect(visionFromSheet(null, 0)).toBeNull();
   });
 
   it("un token senza barra la riceve subito; senza token o senza legame non si fa nulla", () => {

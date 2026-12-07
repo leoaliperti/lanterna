@@ -18,6 +18,7 @@ import {
   type SheetDoc,
   type SheetSummary,
   type Skill,
+  type TokenVision,
   type TokenView
 } from "@lanterna/shared";
 import { CONDITION_LABELS } from "../table/conditions";
@@ -224,6 +225,8 @@ export interface TokenSyncUpdate {
     speed: number;
     /** Resistenze, immunità e vulnerabilità: il server le usa quando il GM applica danno al token. */
     damageResponse?: DamageResponse;
+    /** Scurovisione della scheda sulla vista del token (il resto della vista resta com'è). */
+    vision?: TokenVision;
   };
 }
 
@@ -237,6 +240,16 @@ const ENGINE_CONDITIONS = new Set<string>(CONDITIONS);
  * Barra e condizioni dei token collegati a una scheda: la scheda è la fonte, quindi la vita del token si
  * riallinea sempre alla scheda (anche se il GM l'ha cambiata a mano sul token). Scrive solo ciò che è diverso.
  */
+/**
+ * Vista del token con la scurovisione della scheda: cambia solo `darkvision` (raggio, luci e illimitatezza restano).
+ * Senza vista sul token si crea una vista (a vista illimitata, senza luce) solo se la scheda ha scurovisione.
+ * `null` = nulla da scrivere.
+ */
+export function visionFromSheet(vision: TokenVision | null | undefined, darkvision: number): TokenVision | null {
+  if (!vision) return darkvision > 0 ? { range: null, darkvision, bright: 0, dim: 0 } : null;
+  return vision.darkvision === darkvision ? vision : { ...vision, darkvision };
+}
+
 export function planTokenSync(sheets: readonly SheetSummary[], tokens: readonly TokenView[]): TokenSyncUpdate[] {
   const updates: TokenSyncUpdate[] = [];
   for (const s of sheets) {
@@ -257,8 +270,19 @@ export function planTokenSync(sheets: readonly SheetSummary[], tokens: readonly 
     const sameSpeed = token.speed === speed;
     const sameConditions = token.conditions.length === conditions.length && token.conditions.every((c, i) => c.id === conditions[i]?.id && c.name === conditions[i]?.name);
     const sameDamage = JSON.stringify(token.damageResponse ?? EMPTY_DAMAGE_RESPONSE) === JSON.stringify(s.damageResponse);
-    if (sameHealth && sameConditions && sameSpeed && sameDamage) continue;
-    updates.push({ tokenId: token.id, patch: { health, conditions, speed, ...(sameDamage ? {} : { damageResponse: s.damageResponse }) } });
+    const vision = visionFromSheet(token.vision, s.darkvision);
+    const sameVision = vision === null || vision === token.vision;
+    if (sameHealth && sameConditions && sameSpeed && sameDamage && sameVision) continue;
+    updates.push({
+      tokenId: token.id,
+      patch: {
+        health,
+        conditions,
+        speed,
+        ...(sameDamage ? {} : { damageResponse: s.damageResponse }),
+        ...(sameVision || !vision ? {} : { vision }),
+      },
+    });
   }
   return updates;
 }

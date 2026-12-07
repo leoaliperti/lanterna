@@ -30,7 +30,7 @@ function fail(reply: FastifyReply, status: number, error: string) {
 /**
  * Modulo sopra il PDF del GM, sotto `/campaigns/:id/form`.
  *
- * - Il PDF lo carica solo il GM (admin): il file resta in `UPLOAD_DIR/forms`, con nome UUID, mai nel
+ * - Il PDF lo carica solo il GM della campagna (per campagna, non l'admin globale): il file resta in `UPLOAD_DIR/forms`, con nome UUID, mai nel
  *   repo e mai in una cartella pubblica. Il controllo è sui byte (`%PDF-`) e su `pdf-lib`: un PDF
  *   cifrato o non leggibile viene rifiutato.
  * - Il template (campi) lo salva solo il GM; le pagine le fissa il PDF caricato.

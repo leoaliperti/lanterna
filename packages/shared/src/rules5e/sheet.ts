@@ -3,6 +3,7 @@
  * I contenuti (classi, armature) sono iniettati tramite `RulesContent`, mai cablati.
  */
 import { z } from "zod";
+import { LIMITS } from "../state/limits.js";
 import {
   ABILITIES,
   SKILLS,
@@ -68,6 +69,10 @@ export const characterSheetSchema = z
     /** Classi in ordine di acquisizione. Il livello totale e la somma (dato inserito dal GM). */
     classes: z.array(classEntrySchema).min(1),
     baseSpeed: z.number().int().min(0).default(30),
+    /** Sensi (in piedi). Assente nei documenti più vecchi: vale 0 (nessuna scurovisione). */
+    senses: z
+      .object({ darkvision: z.number().int().min(0).max(LIMITS.visionMaxRange).default(0) })
+      .prefault({}),
     skills: z.partialRecord(z.enum(SKILLS), z.enum(["none", "half", "proficient", "expertise"])).default({}),
     saveProficiencies: z.array(abilityEnum).default([]),
     /** Competenze in armi e strumenti: testo libero (il nome come sta nel manuale del tuo gioco). */

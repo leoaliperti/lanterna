@@ -12,8 +12,9 @@ import {
   type FormField,
   type FormTemplateResponse,
 } from "@lanterna/shared";
-import { requireRole, requireSession } from "../auth/session.js";
-import { campaignExists } from "../campaigns/store.js";
+import { requireSession } from "../auth/session.js";
+import { requireCampaignGm } from "../campaigns/guards.js";
+import { isCampaignGm } from "../campaigns/store.js";
 import type { AppConfig } from "../config.js";
 import { sheetFormTemplate } from "../db/schema.js";
 import { canView, getRow, isMember, type Viewer } from "../sheets/store.js";
@@ -49,7 +50,8 @@ function fail(reply: FastifyReply, status: number, error: string) {
 /**
  * PDF di una singola scheda di personaggio, sotto `/campaigns/:id/sheets/:sheetId/form`.
  *
- * - Lo carica e lo calibra solo il GM (admin), come le schede. Solo le schede `pc` hanno un PDF.
+ * - Lo carica, lo calibra ed elimina solo il GM DELLA CAMPAGNA (ruolo per campagna, `requireCampaignGm`): il ruolo
+ *   globale admin non basta. Solo le schede `pc` hanno un PDF.
  * - Lo legge chi può vedere la scheda: il GM, o il giocatore proprietario. Gli altri ricevono 404,
  *   come per la scheda stessa. Il giocatore compila con `PUT /sheets/:sheetId` (la scheda è la fonte
  *   di verità), non con questa rotta.
@@ -60,13 +62,13 @@ export async function sheetFormRoutes(app: FastifyInstance, config: AppConfig) {
   const db = app.database.db;
   const dir = sheetFormDir(config.uploadDir);
   await mkdir(dir, { recursive: true });
-  const onlyGm = requireRole("admin");
+  const onlyGm = requireCampaignGm(db);
 
-  /** Chi chiede e se la campagna lo ammette; altrimenti 404 (come nelle schede). */
+  /** Chi chiede, nella campagna (GM o membro); altrimenti `null` (404 per l'utente). */
   async function enter(request: FastifyRequest, campaignId: string): Promise<Viewer | null> {
     const user = request.session!.user;
-    const isGm = user.role === "admin";
-    const ok = isGm ? await campaignExists(db, campaignId) : await isMember(db, campaignId, user.id);
+    const isGm = await isCampaignGm(db, campaignId, user.id);
+    const ok = isGm || (await isMember(db, campaignId, user.id));
     return ok ? { userId: user.id, isGm } : null;
   }
 
