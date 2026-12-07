@@ -18,6 +18,10 @@ import { InitiativePanel } from "../combat/InitiativePanel";
 import { ACTION_LABELS, actionForKey, isTypingTarget, type ActionKind } from "../combat/selectionLogic";
 import { TargetsPanel } from "../combat/TargetsPanel";
 import { useCombatFeed } from "../combat/useCombatFeed";
+import { SpellAreaDialog } from "../combat/SpellAreaDialog";
+import { SavePrompts } from "../combat/SavePrompts";
+import type { SpellAreaPlan } from "../combat/areaLogic";
+import { isCastShape } from "@lanterna/shared";
 import { EmptyState } from "../screens/EmptyState";
 import { SheetWorkspace, SheetsPanel, SheetsProvider } from "../sheets";
 import { LibraryPanel } from "../library/LibraryPanel";
@@ -151,6 +155,9 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
   const [editor, setEditor] = useState<{ open: boolean; tokenId: string | null }>({ open: false, tokenId: null });
   const [sceneForm, setSceneForm] = useState<"create" | "edit" | null>(null);
   const [action, setAction] = useState<ActionRequest | null>(null);
+  // Area d'incantesimo (solo GM): prima il modulo, poi il piazzamento sulla mappa.
+  const [areaFormOpen, setAreaFormOpen] = useState(false);
+  const [areaPlan, setAreaPlan] = useState<SpellAreaPlan | null>(null);
   // Modalità combattimento: barra dei turni sempre visibile in alto (solo in questa finestra).
   const [combatMode, setCombatMode] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; tokenId: string } | null>(null);
@@ -489,6 +496,14 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
             onShapeCancel={readOnly ? undefined : feed.onShapeCancel}
             onContextMenu={readOnly ? undefined : onContextMenu}
             onKey={readOnly ? undefined : onMapKey}
+            onSpellArea={perms.isGm && !readOnly ? () => setAreaFormOpen(true) : undefined}
+            onAreaConfirm={(shape) => {
+              if (!areaPlan || !isCastShape(shape)) return;
+              feed.castArea(shape, areaPlan);
+              setAreaPlan(null);
+              mapRef.current?.setAreaPlacement(null);
+            }}
+            onAreaCancel={() => setAreaPlan(null)}
             measureAudience={{ value: feed.audience, options: audienceOptions, onChange: (v) => feed.setAudience(v as typeof feed.audience) }}
           />
           <FogToolbar
@@ -575,6 +590,18 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
             }}
           />
           <ActionSheet view={view} cellSize={scene?.grid.cellSize ?? 70} request={action} onClose={() => setAction(null)} />
+          {perms.isGm && !readOnly ? (
+            <SpellAreaDialog
+              open={areaFormOpen}
+              onClose={() => setAreaFormOpen(false)}
+              onStart={(plan) => {
+                setAreaFormOpen(false);
+                setAreaPlan(plan);
+                mapRef.current?.setAreaPlacement(plan.placement);
+              }}
+            />
+          ) : null}
+          {readOnly ? null : <SavePrompts campaignId={view.campaignId} userId={view.viewer.userId} />}
           <PointMenu position={menu ? { x: menu.x, y: menu.y } : null} label="Azioni sul token" items={menuItems()} onClose={() => setMenu(null)} />
           <SceneForm
             open={sceneForm !== null}

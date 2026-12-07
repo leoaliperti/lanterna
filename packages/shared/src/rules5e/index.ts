@@ -10,5 +10,6 @@ export * from "./ops.js";
 export * from "./rolls.js";
 export * from "./sheet.js";
 export * from "./spellSlots.js";
+export * from "./spellAreas.js";
 export * from "./spells.js";
 export * from "./weapons.js";

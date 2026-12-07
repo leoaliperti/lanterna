@@ -13,6 +13,7 @@ import {
   RollRequestSchema,
   RollResultSchema,
 } from "./chat.js";
+import { AreaCastSchema, SavePromptSchema } from "./area.js";
 import {
   EphemeralClearSchema,
   EphemeralClearedSchema,
@@ -76,6 +77,7 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   EphemeralShowSchema,
   EphemeralClearSchema,
   InitiativeRollSchema,
+  AreaCastSchema,
   PingSchema,
 ]);
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -135,6 +137,7 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   HistoryMessageSchema,
   EphemeralShownSchema,
   EphemeralClearedSchema,
+  SavePromptSchema,
   PongSchema,
 ]);
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;

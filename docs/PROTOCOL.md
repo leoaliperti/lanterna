@@ -432,3 +432,11 @@ Un elemento non è un token: il client crea l'istanza con il comando `token.crea
 - **Filtro per utente** (`canSeeProp`, `projectProp`): il giocatore riceve solo gli oggetti non nascosti della scena attiva e, con la nebbia, solo se una cella sotto l'ingombro (rettangolo di contorno ruotato) è rivelata a lui; mai `name` né `hidden`. Eventi `prop.created/updated/deleted`; `scene.activated` e il cambio di nebbia portano gli oggetti; un oggetto che entra o esce dalla nebbia è per il giocatore una creazione o una scomparsa. Con la nebbia un oggetto `above` parzialmente rivelato è disegnato intero (limite noto: si vede la parte sotto celle coperte).
 - **Dissolvenza**: la calcola il client (`map/propLogic.ts`) con i soli dati già ricevuti: il giocatore schiarisce gli oggetti `above` con `fade` quando un SUO token è sotto, il GM quando c'è sotto un personaggio. Nessuna informazione in più dal server.
 - **Persistenza**: tabella `prop` (migrazione `0008_props`), `persistChanges` la aggiorna e la svuota con la scena. Inclusi nell'esportazione/importazione di campagna (`props.json`).
+
+## Aree d'incantesimo e tiro salvezza (M11, WebSocket)
+
+- Client → server, solo GM: `area.cast` (`requestId`, `sceneId`, `shape` cerchio/cono/linea, `spell`, `ability`, `dc`). Il server rifiuta chi non è GM (`FORBIDDEN`), forme non valide (`INVALID`) e scene ignote (`NOT_FOUND`).
+- Il server trova i token della scena con il CENTRO dentro la forma e manda a ciascun PROPRIETARIO (`ownerUserId`) un `save.prompt` (`id`, `sceneId`, `tokenId`, `sheetId` della scheda collegata o `null`, `spell`, `ability`, `dc`). Solo al proprietario: nessun altro riceve né il messaggio né la forma nascosta.
+- Nessuno stato cambia e nulla si salva: l'avviso è effimero (come le misure). La forma pubblica si mostra a parte con `ephemeral.show` (audience `all`, ritagliata per la nebbia).
+- Il client del giocatore (`combat/SavePrompts.tsx`) tira il salvezza con `rollTargetFor` sulla scheda e confronta il totale con la CD. Non scrive l'esito sulla scheda.
+- Geometria: `rules5e/spellAreas.ts` (sfera, emanazione, cilindro → cerchio; cono; linea). Cubo e muro non hanno forma di mappa.

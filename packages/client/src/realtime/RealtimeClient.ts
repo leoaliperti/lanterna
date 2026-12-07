@@ -10,7 +10,9 @@ import {
   type InitiativeMode,
   type ServerEvent,
   type ServerMessage,
-  type Shape
+  type Shape,
+  type CastShape,
+  type Ability
 } from "@lanterna/shared";
 
 /**
@@ -62,6 +64,15 @@ export function isCombatAlert(e: ServerEvent): e is CombatAlert {
 }
 
 /** Forma effimera da mostrare (misura, freccia, ping). `private` non esce dal client. */
+/** Lancio di un'area d'incantesimo (solo GM): il server avvisa i proprietari dei token dentro con `save.prompt`. */
+export interface AreaCastOptions {
+  sceneId: string;
+  shape: CastShape;
+  spell: string;
+  ability: Ability;
+  dc: number;
+}
+
 export interface EphemeralOptions {
   id: string;
   sceneId: string;
@@ -527,6 +538,11 @@ export class RealtimeClient {
 
   clearEphemeral(id: string): Promise<CommandResult> {
     return this.request((requestId) => ({ type: "ephemeral.clear", requestId, id }));
+  }
+
+  castArea(options: AreaCastOptions): Promise<CommandResult> {
+    const { sceneId, shape, spell, ability, dc } = options;
+    return this.request((requestId) => ({ type: "area.cast", requestId, sceneId, shape, spell, ability, dc }));
   }
 
   /** Chiede al server di tirare l'iniziativa (d20 + bonus): l'esito lo decide lui e arriva come delta. */

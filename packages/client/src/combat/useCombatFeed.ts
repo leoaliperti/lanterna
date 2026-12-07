@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { defaultTtlMs, type CampaignView, type EphemeralAudience, type Shape } from "@lanterna/shared";
+import { defaultTtlMs, type Ability, type CampaignView, type CastShape, type EphemeralAudience, type Shape } from "@lanterna/shared";
 import type { MapCanvasHandle, MapEphemeral, MapPulse, Point, ShapePhase } from "../map";
 import { commandErrorToast } from "../realtime/errors";
 import { useRealtimeClient } from "../realtime/RealtimeProvider";
@@ -15,6 +15,8 @@ const DRAFT_INTERVAL_MS = 120;
 const GHOST_DRAG_TTL_MS = 30_000;
 /** Spostamento da tastiera fuori dal combattimento: lo spettro dura poco; in combattimento resta fino a Invio (o 30 s). */
 const GHOST_KEY_TTL_MS = 8_000;
+/** Un'area lanciata resta sulla mappa per questo tempo (il server accetta fino a 30 s). */
+const AREA_TTL_MS = 20_000;
 
 /** Lo spettro di un token mosso: dov'era all'inizio dello spostamento. Visibile a tutti (il server lo ritaglia per la nebbia). */
 export interface GhostHandlers {
@@ -34,6 +36,8 @@ export interface CombatFeed {
   onShapeCancel: () => void;
   /** Spettri dei token in movimento (da passare alla mappa). */
   ghostHandlers: GhostHandlers;
+  /** Lancia un'area d'incantesimo (solo GM): si mostra a tutti (ritagliata per la nebbia) e il server avvisa i proprietari dei token dentro. */
+  castArea: (shape: CastShape, cast: { spell: string; ability: Ability; dc: number }) => void;
 }
 
 interface FeedOptions {
@@ -185,6 +189,25 @@ export function useCombatFeed({ view, sceneId, mapRef }: FeedOptions): CombatFee
     [showGhost, hideGhost]
   );
 
+  const castArea = useCallback(
+    (shape: CastShape, cast: { spell: string; ability: Ability; dc: number }) => {
+      const scene = sceneRef.current;
+      if (!scene) return;
+      const id = newId();
+      store.add({ id, authorId: self, sceneId: scene, shape, ttlMs: AREA_TTL_MS });
+      void client.showEphemeral({ id, sceneId: scene, audience: "all", shape, ttlMs: AREA_TTL_MS }).then((r) => {
+        if (!r.ok) {
+          store.remove(self, id);
+          toast.show(commandErrorToast(r));
+        }
+      });
+      void client.castArea({ sceneId: scene, shape, spell: cast.spell, ability: cast.ability, dc: cast.dc }).then((r) => {
+        if (!r.ok) toast.show(commandErrorToast(r));
+      });
+    },
+    [client, store, self, toast]
+  );
+
   const live = useMemo(() => shapesOfScene(shapes, sceneId), [shapes, sceneId]);
-  return { shapes: live, pulses, audience, setAudience, onShape, onShapeCancel, ghostHandlers };
+  return { shapes: live, pulses, audience, setAudience, onShape, onShapeCancel, ghostHandlers, castArea };
 }

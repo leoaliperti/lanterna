@@ -134,6 +134,23 @@ export function lineContains(
   return perp <= half + EPS;
 }
 
+/**
+ * Il punto sta dentro la forma? Solo per cerchio, cono e linea (le forme di area degli incantesimi); le altre
+ * forme non contengono punti (`false`). Usato dal server per i token dentro un'area lanciata.
+ */
+export function shapeContainsPoint(shape: Shape, px: number, py: number): boolean {
+  switch (shape.kind) {
+    case "circle":
+      return circleContains(shape, px, py);
+    case "cone":
+      return coneContains(shape, px, py);
+    case "line":
+      return lineContains(shape, px, py);
+    default:
+      return false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Celle coperte
 // ---------------------------------------------------------------------------

@@ -222,6 +222,9 @@ export function attachRealtime(
       case "initiative.roll":
         void hub.initiativeRoll(peer, msg);
         return;
+      case "area.cast":
+        void hub.areaCast(peer, msg);
+        return;
       case "ephemeral.show":
         hub.ephemeralShow(peer, msg);
         return;
