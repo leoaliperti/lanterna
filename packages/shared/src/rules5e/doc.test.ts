@@ -4,6 +4,9 @@ import {
   deriveDoc,
   engineSheet,
   inventoryWeight,
+  isSaveLogAppend,
+  MAX_SAVE_LOG,
+  type SaveLogEntry,
   monsterDocFromContent,
   parseSheetDoc,
   sheetDocSchema,
@@ -55,5 +58,40 @@ describe("documento della scheda", () => {
     const other = monsterDocFromContent("X", { abilities: { forza: 20, con: 6 }, hp: { average: 5 } });
     expect(deriveDoc(other).abilities.str.score).toBe(20);
     expect(deriveDoc(other).hpMax).toBe(5);
+  });
+
+  describe("registro delle salvezze da area", () => {
+    const entry = (n: number, over: Partial<SaveLogEntry> = {}): SaveLogEntry => ({
+      id: `p${n}`, at: "2026-01-01T10:00:00.000Z", spell: "Palla di prova", ability: "dex", dc: 14, total: 10 + n, success: false, ...over,
+    });
+
+    it("le schede vecchie (senza campo) hanno un registro vuoto", () => {
+      const legacy = parseSheetDoc({ sheet: blankDoc("x").sheet, extras: {} });
+      expect(legacy.extras.saveLog).toEqual([]);
+      expect(blankDoc("y").extras.saveLog).toEqual([]);
+    });
+
+    it("accetta voci valide e rifiuta voci malformate o oltre il tetto", () => {
+      const base = blankDoc("x");
+      const ok = (saveLog: unknown) => sheetDocSchema.safeParse({ ...base, extras: { ...base.extras, saveLog } }).success;
+      expect(ok([entry(1)])).toBe(true);
+      expect(ok([{ ...entry(1), ability: "luck" }])).toBe(false);
+      expect(ok([{ ...entry(1), extra: 1 }])).toBe(false);
+      expect(ok([{ ...entry(1), spell: "" }])).toBe(false);
+      expect(ok(Array.from({ length: MAX_SAVE_LOG }, (_, i) => entry(i)))).toBe(true);
+      expect(ok(Array.from({ length: MAX_SAVE_LOG + 1 }, (_, i) => entry(i)))).toBe(false);
+    });
+
+    it("isSaveLogAppend: solo aggiunte in coda (con scarto dei più vecchi)", () => {
+      const a = [entry(1), entry(2)];
+      expect(isSaveLogAppend(a, a)).toBe(true);
+      expect(isSaveLogAppend(a, [...a, entry(3)])).toBe(true);
+      expect(isSaveLogAppend(a, [entry(2), entry(3)])).toBe(false);
+      const full = Array.from({ length: MAX_SAVE_LOG }, (_, i) => entry(i));
+      expect(isSaveLogAppend(full, [...full.slice(1), entry(99)])).toBe(true);
+      expect(isSaveLogAppend(a, [])).toBe(false);
+      expect(isSaveLogAppend(a, [entry(1, { success: true }), entry(2)])).toBe(false);
+      expect(isSaveLogAppend(a, [entry(2), entry(1)])).toBe(false);
+    });
   });
 });

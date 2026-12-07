@@ -162,6 +162,38 @@ export const sheetProfileSchema = z.strictObject({
 });
 export type SheetProfile = z.infer<typeof sheetProfileSchema>;
 
+/** Quanti esiti di salvezza da area restano sulla scheda (i più vecchi si scartano). */
+export const MAX_SAVE_LOG = 50;
+
+/** Esito di un tiro salvezza da avviso di area (`save.prompt`), scritto sulla scheda dopo il tiro. */
+export const saveLogEntrySchema = z.strictObject({
+  /** Id dell'avviso: impedisce di scrivere due volte lo stesso esito. */
+  id: z.string().min(1).max(64),
+  /** Data e ora ISO del tiro. */
+  at: z.string().min(1).max(40),
+  spell: z.string().min(1).max(200),
+  ability: z.enum(ABILITIES),
+  dc: z.number().int().min(0).max(100),
+  total: z.number().int().min(-1000).max(10000),
+  success: z.boolean(),
+});
+export type SaveLogEntry = z.infer<typeof saveLogEntrySchema>;
+
+/**
+ * Il giocatore può solo AGGIUNGERE esiti in coda (e il server scarta i più vecchi oltre il tetto):
+ * vero se `next` conserva, nello stesso ordine, un suffisso di `prev` seguito da voci nuove.
+ */
+export function isSaveLogAppend(prev: readonly SaveLogEntry[], next: readonly SaveLogEntry[]): boolean {
+  const same = (a: SaveLogEntry, b: SaveLogEntry) => JSON.stringify(a) === JSON.stringify(b);
+  for (let drop = 0; drop <= prev.length; drop++) {
+    const kept = prev.slice(drop);
+    // Scartare voci vecchie è lecito solo quando il registro è pieno.
+    if (drop > 0 && next.length !== MAX_SAVE_LOG) break;
+    if (kept.length <= next.length && kept.every((e, i) => same(e, next[i]!))) return true;
+  }
+  return false;
+}
+
 export const sheetExtrasSchema = z.strictObject({
   /** Anagrafica e narrativa (vedi `sheetProfileSchema`). */
   profile: sheetProfileSchema.prefault({}),
@@ -169,6 +201,8 @@ export const sheetExtrasSchema = z.strictObject({
   inventory: z.array(sheetItemSchema).max(300).default([]),
   attacks: z.array(sheetAttackSchema).max(40).default([]),
   spells: z.array(sheetSpellSchema).max(400).default([]),
+  /** Esiti dei tiri salvezza da area, dal più vecchio al più recente (vuoto nelle schede vecchie). */
+  saveLog: z.array(saveLogEntrySchema).max(MAX_SAVE_LOG).default([]),
   /** Testo dello statblock (mostri): azioni, tratti... copiato dalla libreria importata. */
   statblockText: z.string().max(20000).default(""),
   /** Documento della libreria da cui è stata creata la scheda (facoltativo). */

@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { MAX_ROLL_LABEL_LENGTH, type RollEntry, type SavePrompt, type SheetDoc } from "@lanterna/shared";
+import { MAX_ROLL_LABEL_LENGTH, type SaveLogEntry, type RollEntry, type SavePrompt, type SheetDoc } from "@lanterna/shared";
 import { useRealtimeClient } from "../realtime/RealtimeProvider";
 import { getSheet, sheetErrorMessage } from "../sheets/sheetsApi";
 import { ABILITY_LABEL, formulaOf, rollTargetFor } from "../sheets/sheetLogic";
 import { useChatStore } from "../chat";
 import { useRoll } from "../chat/DiceBar";
 import { Button, Sheet } from "../ui";
+import { recordSaveOutcome } from "../sheets/saveLog";
 import { saveOutcome } from "./areaLogic";
 
 const WAIT_MS = 10_000;
@@ -54,6 +55,7 @@ function SavePromptSheet({ campaignId, userId, prompt, onDone }: { campaignId: s
       setNote("Il personaggio non ha una scheda collegata: chiedi al GM.");
       return;
     }
+    const sheetId = prompt.sheetId;
     setPhase("rolling");
     setNote(null);
     let doc: SheetDoc;
@@ -74,8 +76,20 @@ function SavePromptSheet({ campaignId, userId, prompt, onDone }: { campaignId: s
       if (entry.authorId !== userId || entry.label !== label) return;
       window.clearTimeout(timer);
       off();
-      setOutcome(saveOutcome(entry.total, prompt.dc).text);
+      const result = saveOutcome(entry.total, prompt.dc);
+      setOutcome(result.text);
       setPhase("done");
+      // L'esito resta anche sulla scheda (data, incantesimo, abilità, totale, CD, riuscito o fallito).
+      const log: SaveLogEntry = {
+        id: prompt.id,
+        at: new Date().toISOString(),
+        spell: prompt.spell,
+        ability: prompt.ability,
+        dc: prompt.dc,
+        total: entry.total,
+        success: result.success
+      };
+      recordSaveOutcome(campaignId, sheetId, log).catch((err) => setNote(`Esito non scritto sulla scheda: ${sheetErrorMessage(err)}`));
     });
     const timer = window.setTimeout(() => {
       off();
