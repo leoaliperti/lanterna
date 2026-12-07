@@ -4,7 +4,6 @@ import { blankDoc, deriveDoc, type SheetDoc, type SheetRecord } from "@lanterna/
 import { Banner, Button, SearchField, Spinner, Tabs, useToast, type TabItem } from "../ui";
 import { useRealtimeState } from "../realtime/RealtimeProvider";
 import { useSession } from "../session/SessionProvider";
-import { FormTab } from "../forms/FormTab";
 import { useFormTemplate } from "../forms/useFormTemplate";
 import { AbilitiesSection, SkillsSection } from "./AbilitiesSection";
 import { CombatSection } from "./CombatSection";
@@ -12,6 +11,7 @@ import { EditSection } from "./EditSection";
 import type { SectionProps } from "./fields";
 import { InventorySection } from "./InventorySection";
 import { NotesSection } from "./NotesSection";
+import { SheetPdfTab } from "./SheetPdfTab";
 import { SpellsSection } from "./SpellsSection";
 import { patchSheet } from "./sheetLogic";
 import { deleteSheet, getSheet, isConflict, saveSheet, sheetErrorMessage } from "./sheetsApi";
@@ -33,8 +33,6 @@ export interface SheetViewProps {
  */
 export function SheetView({ sheetId }: SheetViewProps) {
   const { campaignId, isGm, upsert, remove } = useSheets();
-  // Modulo sopra il PDF del GM (se c'è): solo per i personaggi, mai per gli statblock.
-  const formTpl = useFormTemplate(campaignId);
   const session = useSession();
   const toast = useToast();
   const [record, setRecord] = useState<SheetRecord | null>(null);
@@ -43,6 +41,9 @@ export function SheetView({ sheetId }: SheetViewProps) {
   const [status, setStatus] = useState<Status>("idle");
   const [query, setQuery] = useState("");
   const [section, setSection] = useState("base");
+  // PDF della campagna (se c'è) e PDF di questa scheda: solo per i personaggi, mai per gli statblock.
+  const campaignForm = useFormTemplate(campaignId);
+  const sheetForm = useFormTemplate(campaignId, record?.kind === "pc" ? sheetId : null);
 
   const draftRef = useRef<SheetDoc | null>(null);
   const versionRef = useRef(0);
@@ -208,18 +209,22 @@ export function SheetView({ sheetId }: SheetViewProps) {
   const props: SectionProps = { doc, kind, derived: derivedResult, change, roller, query, isGm };
 
   const formTab: TabItem[] =
-    (kind === "pc" || kind === "npc") && formTpl.template && formTpl.hasPdf
+    kind === "pc" && (isGm || sheetForm.hasPdf || campaignForm.hasPdf)
       ? [
           {
             id: "form",
             label: "Modulo",
             content: (
-              <FormTab
+              <SheetPdfTab
                 campaignId={campaignId}
-                doc={doc}
-                template={formTpl.template}
+                sheetId={sheetId}
+                isGm={isGm}
                 canEdit={isGm || record.ownerUserId === session.user?.id}
+                doc={doc}
                 change={change}
+                sheetTemplate={sheetForm.hasPdf ? sheetForm.template : null}
+                campaignTemplate={campaignForm.hasPdf ? campaignForm.template : null}
+                onChanged={() => void sheetForm.reload()}
               />
             ),
           },

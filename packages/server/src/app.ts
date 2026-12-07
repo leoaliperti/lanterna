@@ -19,6 +19,7 @@ import { Hub, CLOSE } from "./realtime/hub.js";
 import { attachRealtime } from "./realtime/server.js";
 import { uploadRoutes } from "./media/routes.js";
 import { sheetRoutes } from "./sheets/routes.js";
+import { dropSheetPdf, sheetFormRoutes } from "./forms/sheetRoutes.js";
 import { formRoutes } from "./forms/routes.js";
 import { gameLogRoutes } from "./gamelog/routes.js";
 import { API_CSP, pageCsp, registerClient } from "./web.js";
@@ -98,9 +99,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       await chatRoutes(api, hub);
       await uploadRoutes(api, config, hub, new TileService({ uploadDir: config.uploadDir }));
       await contentRoutes(api, config);
-      await sheetRoutes(api, hub);
+      await sheetRoutes(api, hub, { onDeleted: (sheetId) => dropSheetPdf(config.uploadDir, sheetId) });
       await formRoutes(api, config);
       await gameLogRoutes(api, app.database.db);
+      await sheetFormRoutes(api, config);
       await archiveRoutes(api, config, hub);
       await libraryRoutes(api, config);
     },

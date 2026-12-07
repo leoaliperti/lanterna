@@ -64,7 +64,7 @@ function parseDoc(input: unknown): Parsed {
  *   nemmeno l'esistenza è rivelata. Non membro: 404 sulla campagna.
  * - Il legame con il token non viene mai inviato ai giocatori (il token potrebbe essere nascosto).
  */
-export async function sheetRoutes(app: FastifyInstance, hub: Hub) {
+export async function sheetRoutes(app: FastifyInstance, hub: Hub, options: { onDeleted?: (sheetId: string) => Promise<void> } = {}) {
   const db = app.database.db;
 
   /** Chi è e se può entrare nella campagna; altrimenti risponde 404 (campagna inesistente). */
@@ -249,6 +249,7 @@ export async function sheetRoutes(app: FastifyInstance, hub: Hub) {
       if (!row || !canView(row, viewer)) return notFound(reply);
       if (!viewer.isGm) return forbidden(reply, "Solo il GM elimina le schede");
       await deleteSheet(db, campaignId, row.id);
+      await options.onDeleted?.(row.id);
       return reply.code(204).send();
     },
   );

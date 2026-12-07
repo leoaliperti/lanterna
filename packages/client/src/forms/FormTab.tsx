@@ -11,13 +11,15 @@ export interface FormTabProps {
   /** Chi può scrivere la scheda: GM o proprietario del personaggio. Il server lo verifica comunque. */
   canEdit: boolean;
   change: (fn: (d: SheetDoc) => SheetDoc) => void;
+  /** PDF della scheda (se assente, quello della campagna). */
+  sheetId?: string | null;
 }
 
 /**
  * La scheda compilata sopra il PDF del GM. Ogni modifica passa da `applyFormEdit` (la stessa
  * validazione della scheda) e poi dal salvataggio automatico della scheda.
  */
-export function FormTab({ campaignId, doc, template, canEdit, change }: FormTabProps) {
+export function FormTab({ campaignId, sheetId = null, doc, template, canEdit, change }: FormTabProps) {
   const [error, setError] = useState<string | null>(null);
   const values = useMemo(() => formValues(doc, template), [doc, template]);
 
@@ -36,7 +38,7 @@ export function FormTab({ campaignId, doc, template, canEdit, change }: FormTabP
     <div className="fp-tab">
       {error ? <Banner tone="danger" title="Non salvato">{error}</Banner> : null}
       <PdfPages
-        pdfUrl={formPdfUrl(campaignId)}
+        pdfUrl={formPdfUrl(campaignId, sheetId)}
         fields={template.fields}
         values={values}
         mode="fill"
