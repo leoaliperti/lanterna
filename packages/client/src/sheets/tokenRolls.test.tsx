@@ -24,7 +24,7 @@ const token = (id: string, owner: string | null): TokenView => ({ id, name: "Ero
 
 function setup(isGm: boolean, sheets: SheetSummary[]) {
   const d = blankDoc("Eroe");
-  doc = { ...d, extras: { ...d.extras, attacks: [{ id: "a1", name: "Spada di prova", ability: "str", proficient: true, bonus: 1, damage: "1d8+3", damageType: "tagliente" }] } };
+  doc = { ...d, extras: { ...d.extras, attacks: [{ id: "a1", name: "Spada di prova", ability: "str", proficient: true, bonus: 1, damage: "1d8+3", damageType: "slashing", magical: false }] } };
   ctx = { campaignId: "c1", user: { id: isGm ? "gm" : "luca" }, isGm, sheets };
 }
 
