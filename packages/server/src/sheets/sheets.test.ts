@@ -115,6 +115,35 @@ describe("matrice ruolo x azione", () => {
     expect((await call("p1", "PUT", `/${hero1.id}`, { version: after.version, doc: notes })).statusCode).toBe(200);
   });
 
+  it("giocatore: scrive l'esito di una salvezza sulla propria scheda, solo in aggiunta; condizioni restano del GM", async () => {
+    const { hero1, hero2 } = await seed();
+    const e = (n: number) => ({ id: `p${n}`, at: "2026-01-01T10:00:00.000Z", spell: "Palla di prova", ability: "dex", dc: 14, total: 9 + n, success: n > 5 });
+    const withLog = (rec: SheetRecord, saveLog: unknown[]) => ({ ...rec.doc, extras: { ...rec.doc.extras, saveLog } });
+    const put = (who: Who, rec: SheetRecord, saveLog: unknown[]) => call(who, "PUT", `/${rec.id}`, { version: rec.version, doc: withLog(rec, saveLog) });
+    // Proprietario: ok, e il campo torna in lettura.
+    const r1 = await put("p1", hero1, [e(1)]);
+    expect(r1.statusCode, r1.body).toBe(200);
+    const saved = r1.json<SheetRecord>();
+    expect(saved.doc.extras.saveLog).toHaveLength(1);
+    // Aggiunta in coda ok; riscrittura, cancellazione e modifica no.
+    const r2 = await put("p1", saved, [e(1), e(2)]);
+    expect(r2.statusCode, r2.body).toBe(200);
+    const two = r2.json<SheetRecord>();
+    expect((await put("p1", two, [])).statusCode).toBe(403);
+    expect((await put("p1", two, [{ ...e(1), success: true }, e(2)])).statusCode).toBe(403);
+    // Una scheda nuova non nasce con esiti inventati dal giocatore.
+    expect((await call("p1", "POST", "", { kind: "pc", doc: withLog(hero1, [e(1)]) })).statusCode).toBe(403);
+    // Con l'esito, le condizioni restano solo del GM.
+    const cond = { ...withLog(two, [...two.doc.extras.saveLog, e(3)]), sheet: { ...two.doc.sheet, conditions: ["prone"] } };
+    expect((await call("p1", "PUT", `/${two.id}`, { version: two.version, doc: cond })).statusCode).toBe(403);
+    // Altro giocatore: 404 identico a "inesistente"; il GM può scrivere.
+    expect((await put("p2", hero1, [e(1)])).statusCode).toBe(404);
+    expect((await put("p1", hero2, [e(1)])).statusCode).toBe(404);
+    expect((await put("gm", two, [e(9)])).statusCode).toBe(200);
+    // Versione vecchia: 409 CONFLICT.
+    expect((await put("p1", hero1, [e(4)])).statusCode).toBe(409);
+  });
+
   it("giocatore: non cambia proprietario né token, non crea mostri né schede per altri", async () => {
     const { hero1 } = await seed();
     expect((await call("p1", "PUT", `/${hero1.id}`, { version: hero1.version, ownerUserId: t.p2.id })).statusCode).toBe(403);

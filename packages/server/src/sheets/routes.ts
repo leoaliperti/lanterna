@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import {
   deriveDoc,
+  isSaveLogAppend,
   sheetDocSchema,
   type CreateSheetRequest,
   type ListSheetsResponse,
@@ -160,6 +161,7 @@ export async function sheetRoutes(app: FastifyInstance, hub: Hub, options: { onD
       if (!viewer.isGm && (parsed.doc.sheet.conditions.length > 0 || parsed.doc.sheet.exhaustion > 0)) {
         return forbidden(reply, "Solo il GM imposta le condizioni");
       }
+      if (!viewer.isGm && parsed.doc.extras.saveLog.length > 0) return forbidden(reply, "Gli esiti delle salvezze non si scrivono a mano");
 
       const ownerUserId = viewer.isGm ? (body.ownerUserId ?? null) : viewer.userId;
       if (body.kind !== "pc" && ownerUserId) return invalid(reply, [{ path: "ownerUserId", message: "Un PNG o un mostro non ha un proprietario" }]);
@@ -208,6 +210,14 @@ export async function sheetRoutes(app: FastifyInstance, hub: Hub, options: { onD
         if (!parsed.ok) return invalid(reply, parsed.issues);
         if (!viewer.isGm && conditionsKey(parsed.doc) !== conditionsKey(readDoc(row))) {
           return forbidden(reply, "Solo il GM cambia le condizioni");
+        }
+        // Gli esiti delle salvezze sono un registro: il giocatore li aggiunge, non li riscrive.
+        // Versione vecchia: prima il conflitto (il client rilegge e riprova), poi il permesso sul registro.
+        if (body.version !== row.version) {
+          return reply.code(409).send({ error: "La scheda è stata modificata nel frattempo", code: "CONFLICT", currentVersion: row.version });
+        }
+        if (!viewer.isGm && !isSaveLogAppend(readDoc(row).extras.saveLog, parsed.doc.extras.saveLog)) {
+          return forbidden(reply, "Gli esiti delle salvezze si possono solo aggiungere");
         }
         doc = parsed.doc;
       }
