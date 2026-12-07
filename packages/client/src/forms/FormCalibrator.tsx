@@ -19,6 +19,8 @@ interface Drag {
 
 export interface FormCalibratorProps {
   campaignId: string;
+  /** PDF di una scheda di personaggio (assente: quello della campagna). */
+  sheetId?: string | null;
   pages: number;
   name: string;
   fields: readonly FormField[];
@@ -30,7 +32,7 @@ export interface FormCalibratorProps {
  * poi si sceglie il dato della scheda che il campo mostra o modifica. Le posizioni sono normalizzate,
  * quindi restano giuste a ogni dimensione dello schermo.
  */
-export function FormCalibrator({ campaignId, pages, name: initialName, fields: initialFields, onSaved }: FormCalibratorProps) {
+export function FormCalibrator({ campaignId, sheetId = null, pages, name: initialName, fields: initialFields, onSaved }: FormCalibratorProps) {
   const [name, setName] = useState(initialName);
   const [fields, setFields] = useState<FormField[]>([...initialFields]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -110,7 +112,7 @@ export function FormCalibrator({ campaignId, pages, name: initialName, fields: i
     setBusy(true);
     setError(null);
     try {
-      const saved = await saveForm(campaignId, { name, fields });
+      const saved = await saveForm(campaignId, { name, fields }, sheetId);
       onSaved(saved.template?.name ?? name, saved.template?.fields ?? fields);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Salvataggio non riuscito.");
@@ -160,7 +162,7 @@ export function FormCalibrator({ campaignId, pages, name: initialName, fields: i
       )}
 
       <PdfPages
-        pdfUrl={formPdfUrl(campaignId)}
+        pdfUrl={formPdfUrl(campaignId, sheetId)}
         fields={fields}
         values={{}}
         mode="calibrate"

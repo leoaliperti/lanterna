@@ -166,24 +166,43 @@ for (let i = 0; i < ATTACK_SLOTS; i++) {
   add(`attack.${i}.type`, text((d) => at(d)?.damageType ?? "", (d, v) => setAt(d, { damageType: v })));
 }
 
+/** Definizione di una sorgente; le chiavi ereditate da Object (`constructor`...) non sono sorgenti. */
+function defOf(source: string): SourceDef | undefined {
+  return Object.hasOwn(FORM_SOURCES, source) ? FORM_SOURCES[source] : undefined;
+}
+
 /** Ids di tutte le sorgenti del registro (il GM ne sceglie una per campo). */
 export const FORM_SOURCE_IDS: readonly string[] = Object.keys(FORM_SOURCES);
 
+/** Vero solo per le sorgenti del registro. */
+export function isFormSource(source: string): boolean {
+  return defOf(source) !== undefined;
+}
+
+/**
+ * Campo di un PDF con moduli (AcroForm): il suo nome diventa una sorgente solo se il registro la conosce.
+ * I campi con un altro nome restano da calibrare a mano.
+ */
+export function sourceForPdfField(fieldName: string): string | null {
+  const name = fieldName.trim();
+  return isFormSource(name) ? name : null;
+}
+
 /** Tipo, scrivibilità e multilinea di una sorgente (`null` se non esiste). */
 export function formSourceInfo(source: string): { kind: "text" | "number" | "bool"; writable: boolean; multiline: boolean } | null {
-  const d = FORM_SOURCES[source];
+  const d = defOf(source);
   return d ? { kind: d.kind, writable: Boolean(d.write), multiline: Boolean(d.multiline) } : null;
 }
 
 /** Valore di una sorgente per questa scheda (`null` se non c'è, es. attacco vuoto). */
 export function readSource(doc: SheetDoc, source: string): FormValue | null {
-  const def = FORM_SOURCES[source];
+  const def = defOf(source);
   if (!def) return null;
   return def.read(doc, deriveDoc(doc));
 }
 
 export function isWritableSource(source: string): boolean {
-  return Boolean(FORM_SOURCES[source]?.write);
+  return Boolean(defOf(source)?.write);
 }
 
 export class FormError extends Error {
@@ -200,7 +219,7 @@ export class FormError extends Error {
  * registro; il risultato viene ricontrollato con lo schema della scheda (limiti, intervalli).
  */
 export function writeSource(doc: SheetDoc, source: string, value: FormValue): SheetDoc {
-  const def = FORM_SOURCES[source];
+  const def = defOf(source);
   if (!def) throw new FormError("UNKNOWN_SOURCE", `Sorgente sconosciuta: ${source}`);
   if (!def.write) throw new FormError("READONLY", `Campo di sola lettura: ${source}`);
   const typeOk =
@@ -241,7 +260,7 @@ export const FormTemplateSchema = z
       ids.add(f.id);
       if (f.page >= t.pages) ctx.addIssue({ code: "custom", message: `Pagina fuori dal PDF: ${f.id}`, path: ["fields", i, "page"] });
       if (f.x + f.w > 1 + 1e-9 || f.y + f.h > 1 + 1e-9) ctx.addIssue({ code: "custom", message: `Campo fuori pagina: ${f.id}`, path: ["fields", i] });
-      if (!FORM_SOURCES[f.source]) ctx.addIssue({ code: "custom", message: `Sorgente sconosciuta: ${f.source}`, path: ["fields", i, "source"] });
+      if (!defOf(f.source)) ctx.addIssue({ code: "custom", message: `Sorgente sconosciuta: ${f.source}`, path: ["fields", i, "source"] });
     });
   });
 export type FormTemplate = z.infer<typeof FormTemplateSchema>;
@@ -251,7 +270,7 @@ export function formValues(doc: SheetDoc, template: FormTemplate): Record<string
   const der = deriveDoc(doc);
   const out: Record<string, FormValue | null> = {};
   for (const f of template.fields) {
-    const def = FORM_SOURCES[f.source];
+    const def = defOf(f.source);
     out[f.id] = def ? def.read(doc, der) : null;
   }
   return out;

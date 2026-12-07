@@ -314,6 +314,21 @@ export const formTemplate = sqliteTable("form_template", {
   ...timestamps,
 });
 
+/** PDF di una singola scheda `pc` (il GM lo carica per ogni personaggio). Il file è `UPLOAD_DIR/sheet-forms/<sheetId>.pdf`. */
+export const sheetFormTemplate = sqliteTable("sheet_form_template", {
+  sheetId: text("sheet_id")
+    .primaryKey()
+    .references(() => characterSheet.id, { onDelete: "cascade" }),
+  campaignId: text("campaign_id")
+    .notNull()
+    .references(() => campaign.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  pages: integer("pages").notNull(),
+  fields: text("fields").notNull(),
+  pdfBytes: integer("pdf_bytes").notNull(),
+  ...timestamps,
+});
+
 export const characterSheet = sqliteTable(
   "character_sheet",
   {
@@ -373,5 +388,6 @@ export const schema = {
   content,
   characterSheet,
   formTemplate,
+  sheetFormTemplate,
   libraryItem,
 };
