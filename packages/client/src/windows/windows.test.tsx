@@ -79,8 +79,9 @@ describe("route delle viste", () => {
     expect(resolveScreen("/table", "authenticated", "player")).toBe("table");
     expect(resolveScreen("/view/map", "authenticated", "player")).toBe("view");
     expect(resolveScreen("/view/chat", "authenticated", "player")).toBe("view");
-    expect(resolveScreen("/view/player/luca", "authenticated", "player")).toBe("redirect-home");
-    expect(resolveScreen("/view/scene/s2", "authenticated", "player")).toBe("redirect-home");
+    // Le viste solo-GM si aprono anche al giocatore: è il server a rifiutare (403) o a filtrare, non il ruolo globale.
+    expect(resolveScreen("/view/player/luca", "authenticated", "player")).toBe("view");
+    expect(resolveScreen("/view/scene/s2", "authenticated", "player")).toBe("view");
     expect(resolveScreen("/view/player/luca", "authenticated", "admin")).toBe("view");
     expect(resolveScreen("/view/player/luca", "anonymous", undefined)).toBe("login");
     expect(resolveScreen("/view/nulla", "authenticated", "admin")).toBe("redirect-home");

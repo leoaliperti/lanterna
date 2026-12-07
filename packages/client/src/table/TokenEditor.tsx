@@ -39,6 +39,7 @@ const SHAPE_OPTIONS = [
 
 const KIND_OPTIONS = [
   { value: "pc", label: "Personaggio" },
+  { value: "npc", label: "NPC" },
   { value: "monster", label: "Mostro" },
   { value: "object", label: "Oggetto" }
 ] as const;

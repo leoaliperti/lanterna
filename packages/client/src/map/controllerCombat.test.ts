@@ -70,7 +70,18 @@ describe("misure e segnalazioni", () => {
     expect(h.onShape).toHaveBeenLastCalledWith({ kind: "line", x1: 100, y1: 100, x2: 400, y2: 100, width: 50 }, "end");
     c.setTool("arrow");
     drag(c, [100, 100], [200, 200]);
-    expect(h.onShape).toHaveBeenLastCalledWith({ kind: "arrow", x1: 100, y1: 100, x2: 200, y2: 200 }, "end");
+    // La freccia parte dal centro della cella (125,125) e segue le celle fino a quella di (200,200), centro (225,225).
+    expect(h.onShape).toHaveBeenLastCalledWith(
+      {
+        kind: "arrow",
+        x1: 125,
+        y1: 125,
+        x2: 225,
+        y2: 225,
+        path: [{ x: 125, y: 125 }, { x: 175, y: 175 }, { x: 225, y: 225 }]
+      },
+      "end"
+    );
   });
 
   it("il ping parte con un tocco; il righello consegna la sua forma durante e dopo il trascinamento", () => {

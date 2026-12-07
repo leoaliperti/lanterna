@@ -45,7 +45,8 @@ describe("bindCanvasInput", () => {
     c.handlers = { onSelectionChange: onSel };
     const unbind = bindCanvasInput(el, c);
 
-    const wheel = new WheelEvent("wheel", { deltaY: -200, clientX: 400, clientY: 300, cancelable: true });
+    // Pizzico del trackpad (rotella con Ctrl): zoom. Senza Ctrl il trackpad scorre la mappa.
+    const wheel = new WheelEvent("wheel", { deltaY: -200, clientX: 400, clientY: 300, cancelable: true, ctrlKey: true });
     el.dispatchEvent(wheel);
     expect(wheel.defaultPrevented).toBe(true);
     expect(c.viewport.scale).toBeGreaterThan(1);
@@ -57,7 +58,7 @@ describe("bindCanvasInput", () => {
 
     unbind();
     const before = c.viewport.scale;
-    el.dispatchEvent(new WheelEvent("wheel", { deltaY: -200, cancelable: true }));
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: -200, ctrlKey: true, cancelable: true }));
     expect(c.viewport.scale).toBe(before);
   });
 });

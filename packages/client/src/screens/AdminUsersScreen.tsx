@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { ChevronLeft, Ellipsis, KeyRound, Plus, ShieldCheck, Trash2, UserMinus, UserPlus, UserRound, Users } from "lucide-react";
-import { USER_ROLES, type PublicUser, type UserRole } from "@lanterna/shared";
+import { USER_ROLES, type CampaignMemberInfo, type CampaignSummary, type PublicUser, type UserRole } from "@lanterna/shared";
 import {
   Alert,
   Avatar,
@@ -12,6 +12,7 @@ import {
   ListRow,
   Menu,
   NavigationBar,
+  Picker,
   SecureField,
   SegmentedControl,
   Sheet,
@@ -20,9 +21,9 @@ import {
   useToast,
   type MenuItemSpec
 } from "../ui";
-import { addCampaignMember, createUser, deleteUser, listMemberIds, listMyCampaigns, listUsers, removeCampaignMember, resetUserPassword, updateUserRole, userErrorMessage } from "../api/client";
+import { addCampaignMember, createUser, deleteUser, listMembers, listMyCampaigns, listUsers, removeCampaignMember, resetUserPassword, setCampaignMemberRole, updateUserRole, userErrorMessage } from "../api/client";
 import { useSession } from "../session/SessionProvider";
-import { navigate } from "../router/hashRouter";
+import { hashParam, navigate } from "../router/hashRouter";
 import { EmptyState } from "./EmptyState";
 import { PASSWORD_REQUIREMENT, passwordProblem } from "./passwords";
 import "./app.css";
@@ -44,9 +45,14 @@ export function AdminUsersScreen() {
   const [resetFor, setResetFor] = useState<PublicUser | null>(null);
   const [deleteFor, setDeleteFor] = useState<PublicUser | null>(null);
 
-  // Campagna del tavolo e chi ne fa parte: un giocatore vede il tavolo solo dopo essere stato aggiunto.
-  const [campaign, setCampaign] = useState<{ id: string; name: string } | null>(null);
-  const [memberIds, setMemberIds] = useState<ReadonlySet<string>>(new Set());
+  // Campagna su cui si agisce e chi ne fa parte: un giocatore vede il tavolo solo dopo essere stato aggiunto.
+  // Parte dalla campagna aperta (`?campaign=`), altrimenti dalla prima; il selettore cambia campagna.
+  const [campaigns, setCampaigns] = useState<CampaignSummary[]>([]);
+  const [campaignId, setCampaignId] = useState<string | null>(null);
+  const campaign = campaigns.find((c) => c.id === campaignId) ?? null;
+  const [members, setMembers] = useState<CampaignMemberInfo[]>([]);
+  const memberIds = useMemo(() => new Set(members.map((m) => m.userId)), [members]);
+  const gmIds = useMemo(() => new Set(members.filter((m) => m.role === "admin").map((m) => m.userId)), [members]);
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -58,19 +64,37 @@ export function AdminUsersScreen() {
     }
     // Il tavolo serve solo ad aggiungere i giocatori: se non si carica, l'elenco utenti resta usabile.
     try {
-      const first = (await listMyCampaigns())[0];
-      if (first) {
-        setCampaign({ id: first.id, name: first.name });
-        setMemberIds(new Set(await listMemberIds(first.id)));
-      }
+      const list = await listMyCampaigns();
+      const wanted = hashParam("campaign");
+      setCampaigns(list);
+      setCampaignId((current) => current ?? (list.find((c) => c.id === wanted) ?? list[0])?.id ?? null);
     } catch {
-      setCampaign(null);
+      setCampaigns([]);
+      setCampaignId(null);
     }
   }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!campaignId) {
+      setMembers([]);
+      return;
+    }
+    let alive = true;
+    listMembers(campaignId)
+      .then((list) => {
+        if (alive) setMembers(list);
+      })
+      .catch(() => {
+        if (alive) setMembers([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [campaignId]);
 
   async function changeRole(target: PublicUser, role: UserRole) {
     setActionError(null);
@@ -89,12 +113,7 @@ export function AdminUsersScreen() {
     try {
       if (join) await addCampaignMember(campaign.id, target.id);
       else await removeCampaignMember(campaign.id, target.id);
-      setMemberIds((ids) => {
-        const next = new Set(ids);
-        if (join) next.add(target.id);
-        else next.delete(target.id);
-        return next;
-      });
+      setMembers(await listMembers(campaign.id));
       toast.show({ title: join ? `${target.name} è al tavolo` : `${target.name} non è più al tavolo`, tone: "success" });
     } catch (err) {
       setActionError(userErrorMessage(err));
@@ -107,6 +126,20 @@ export function AdminUsersScreen() {
       await deleteUser(target.id);
       setUsers((list) => list?.filter((u) => u.id !== target.id) ?? list);
       toast.show({ title: `${target.name} eliminato`, tone: "success" });
+    } catch (err) {
+      setActionError(userErrorMessage(err));
+    }
+  }
+
+  /** Nomina o revoca il GM del tavolo (solo l'admin globale lo può fare, il server lo verifica). */
+  async function toggleGm(target: PublicUser) {
+    if (!campaign) return;
+    setActionError(null);
+    try {
+      const makeGm = !gmIds.has(target.id);
+      await setCampaignMemberRole(campaign.id, target.id, makeGm ? "admin" : "player");
+      setMembers(await listMembers(campaign.id));
+      toast.show({ title: makeGm ? `${target.name} è GM del tavolo` : `${target.name} non è più GM`, tone: "success" });
     } catch (err) {
       setActionError(userErrorMessage(err));
     }
@@ -128,6 +161,16 @@ export function AdminUsersScreen() {
               label: memberIds.has(target.id) ? "Togli dal tavolo" : "Aggiungi al tavolo",
               icon: memberIds.has(target.id) ? <UserMinus size={18} /> : <UserPlus size={18} />,
               onSelect: () => void toggleMember(target, !memberIds.has(target.id))
+            }
+          ]
+        : []),
+      ...(campaign && memberIds.has(target.id)
+        ? [
+            {
+              id: "gm",
+              label: gmIds.has(target.id) ? "Togli GM del tavolo" : "Rendi GM del tavolo",
+              icon: <ShieldCheck size={18} />,
+              onSelect: () => void toggleGm(target)
             }
           ]
         : []),
@@ -153,6 +196,17 @@ export function AdminUsersScreen() {
           Solo tu puoi creare gli account. Condividi email e password con i giocatori: potranno cambiarla dal loro menu.
           {campaign ? ` Un giocatore vede «${campaign.name}» solo dopo che lo aggiungi al tavolo, dal menu ⋯ accanto al suo nome.` : ""}
         </p>
+
+        {campaigns.length > 1 && campaignId ? (
+          <div className="a-gap">
+            <Picker
+              label="Campagna"
+              value={campaignId}
+              onValueChange={setCampaignId}
+              options={campaigns.map((c) => ({ value: c.id, label: c.name }))}
+            />
+          </div>
+        ) : null}
 
         {actionError ? (
           <Banner tone="danger" onDismiss={() => setActionError(null)} className="a-gap">

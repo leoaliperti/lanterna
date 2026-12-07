@@ -64,10 +64,10 @@ const MEASURE_KEYS: Record<MeasureTool, string> = { ruler: "R", circle: "O", con
  */
 export function MapCanvas({
   ref, className, label = "Mappa di gioco", defaultViewport,
-  background, grid, scale, tokens, role, movableTokenIds, rulerMode, fog, walls, wallsVisible, sight, ephemerals, pulses, objects,
+  background, grid, scale, tokens, role, movableTokenIds, rulerMode, fog, walls, wallsVisible, sight, ephemerals, pulses, objects, propsEditable,
   onShape, onShapeCancel, onContextMenu, onKey, measureAudience,
-  onMoveToken, onResizeToken, onRotateToken, onSelectionChange, onViewportChange,
-  onFogShape, onWallAdd, onWallUpdate, onWallRemove, onWallSelect, onToolStateChange
+  onMoveToken, onMoveStart, onMoveEnd, onNudge, onMoveConfirm, onPropUpdate, onResizeToken, onRotateToken, onSelectionChange, onViewportChange,
+  onFogShape, onTerrainShape, onWallAdd, onWallUpdate, onWallRemove, onWallSelect, onToolStateChange
 }: MapCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -85,8 +85,8 @@ export function MapCanvas({
   const [measuresOpen, setMeasuresOpen] = useState(false);
 
   const scene = useMemo<MapScene>(
-    () => ({ background, grid, scale, tokens, role, movableTokenIds, rulerMode, fog, walls, wallsVisible, sight, ephemerals, pulses, objects, hoverTokenId }),
-    [background, grid, scale, tokens, role, movableTokenIds, rulerMode, fog, walls, wallsVisible, sight, ephemerals, pulses, objects, hoverTokenId]
+    () => ({ background, grid, scale, tokens, role, movableTokenIds, rulerMode, fog, walls, wallsVisible, sight, ephemerals, pulses, objects, propsEditable, hoverTokenId }),
+    [background, grid, scale, tokens, role, movableTokenIds, rulerMode, fog, walls, wallsVisible, sight, ephemerals, pulses, objects, propsEditable, hoverTokenId]
   );
   const toolStateRef = useRef(onToolStateChange);
   toolStateRef.current = onToolStateChange;
@@ -104,7 +104,7 @@ export function MapCanvas({
             onContextMenu(x + (r?.left ?? 0), y + (r?.top ?? 0), tokenId);
           }
         : undefined,
-      onMoveToken, onResizeToken, onRotateToken, onSelectionChange, onFogShape, onWallAdd, onWallUpdate, onWallRemove, onWallSelect,
+      onMoveToken, onMoveStart, onMoveEnd, onNudge, onMoveConfirm, onPropUpdate, onResizeToken, onRotateToken, onSelectionChange, onFogShape, onTerrainShape, onWallAdd, onWallUpdate, onWallRemove, onWallSelect,
       onHoverToken: setHoverTokenId,
       onViewportChange: (vp) => {
         setZoom(Math.round(vp.scale * 100));

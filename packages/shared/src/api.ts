@@ -7,6 +7,8 @@ export interface CampaignSummary {
   id: string;
   name: string;
   createdAt: string;
+  /** Ruolo di chi chiede, nella campagna (`admin` = GM della campagna, `player` = giocatore). Solo in `/campaigns/mine`. */
+  role?: Role;
 }
 
 /** GET /campaigns (admin) e GET /campaigns/mine (utente autenticato). */
@@ -33,6 +35,14 @@ export interface ListMembersResponse {
 /** POST /campaigns/:id/members (admin). */
 export interface AddMemberRequest {
   userId: string;
+}
+
+/**
+ * PATCH /campaigns/:id/members/:userId (solo admin globale): `admin` = GM della campagna, `player` = giocatore.
+ * Un GM non può essere declassato se è l'ultimo della campagna (409).
+ */
+export interface SetMemberRoleRequest {
+  role: Role;
 }
 
 export type UploadKind = "map" | "token";

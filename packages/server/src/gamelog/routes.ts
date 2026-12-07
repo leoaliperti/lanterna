@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { requireRole } from "../auth/session.js";
+import { requireCampaignGm } from "../campaigns/guards.js";
 import { campaignExists } from "../campaigns/store.js";
 import type { Db } from "../db/client.js";
 import { GAME_LOG_PAGE, listGameLog } from "./store.js";
@@ -7,11 +7,11 @@ import { GAME_LOG_PAGE, listGameLog } from "./store.js";
 const id = { type: "string", minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9_-]+$" } as const;
 
 /**
- * Registro di gioco: solo il GM (admin). Un giocatore riceve 403, un anonimo 401; una campagna inesistente 404.
+ * Registro di gioco: solo il GM della campagna. Un giocatore riceve 403, un anonimo 401; una campagna inesistente 404.
  * Pagine dalla più recente: `?before=<versione>` per quella precedente.
  */
 export async function gameLogRoutes(app: FastifyInstance, db: Db) {
-  const onlyGm = requireRole("admin");
+  const onlyGm = requireCampaignGm(db);
 
   app.get<{ Params: { id: string }; Querystring: { before?: number; limit?: number } }>(
     "/campaigns/:id/game-log",

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, ne, not, or, sql } from "drizzle-orm";
 import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
@@ -8,11 +8,11 @@ import {
 } from "@lanterna/shared";
 import type { Auth } from "../auth/auth.js";
 import type { Db } from "../db/client.js";
-import { account, session, user } from "../db/schema.js";
+import { account, campaignMember, session, user } from "../db/schema.js";
 
 export class UserServiceError extends Error {
   constructor(
-    readonly code: "invalid_password" | "email_taken" | "not_found" | "last_admin",
+    readonly code: "invalid_password" | "email_taken" | "not_found" | "last_admin" | "last_gm",
     message: string,
   ) {
     super(message);
@@ -54,6 +54,19 @@ export function checkPasswordPolicy(password: string): void {
 /** Condizione SQL: esiste almeno un altro admin oltre a quello indicato. */
 const anotherAdminExists = (id: string) =>
   sql`exists (select 1 from ${user} as other where other.role = 'admin' and other.id <> ${id})`;
+
+/** Condizione SQL: l'utente è GM di una campagna in cui non c'è nessun altro GM. */
+const soleGmOfSomeCampaign = (id: string) =>
+  sql`exists (select 1 from ${campaignMember} as mine where mine.user_id = ${id} and mine.role = 'gm' and not exists (select 1 from ${campaignMember} as other where other.campaign_id = mine.campaign_id and other.role = 'gm' and other.user_id <> ${id}))`;
+
+async function isSoleGmSomewhere(db: Db, id: string): Promise<boolean> {
+  const rows = await db
+    .select({ id: user.id })
+    .from(user)
+    .where(and(eq(user.id, id), soleGmOfSomeCampaign(id)))
+    .limit(1);
+  return rows.length > 0;
+}
 
 /**
  * Operazioni sugli account. Le chiamano solo le rotte /admin (già protette da `requireRole('admin')`)
@@ -129,13 +142,18 @@ export function createUserService(db: Db, auth: Auth) {
     return toPublic(row);
   }
 
-  /** Elimina un utente (sessioni e account in cascata). L'ultimo admin non si elimina. */
+  /** Elimina un utente (sessioni e account in cascata). L'ultimo admin non si elimina; né l'unico GM di una campagna. */
   async function remove(id: string): Promise<void> {
     const rows = await db
       .delete(user)
-      .where(and(eq(user.id, id), or(ne(user.role, "admin"), anotherAdminExists(id))))
+      .where(and(eq(user.id, id), or(ne(user.role, "admin"), anotherAdminExists(id)), not(soleGmOfSomeCampaign(id))))
       .returning({ id: user.id });
-    if (rows.length === 0) await notFoundOrLastAdmin(id);
+    if (rows.length > 0) return;
+    if (!(await findById(id))) throw new UserServiceError("not_found", "Utente inesistente.");
+    if (await isSoleGmSomewhere(db, id)) {
+      throw new UserServiceError("last_gm", "È l'unico GM di una campagna: nomina prima un altro GM.");
+    }
+    throw new UserServiceError("last_admin", "Deve restare almeno un admin.");
   }
 
   /** Reimposta la password e chiude tutte le sessioni dell'utente. */

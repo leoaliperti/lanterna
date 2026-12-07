@@ -6,7 +6,7 @@ import jpeg from "jpeg-js";
 import { PNG } from "pngjs";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CampaignView, Command, UploadResponse } from "@lanterna/shared";
-import { addMemberAs, command, hello, populate, scene, token, MAIN, createTable, type Table } from "../test/campaign.js";
+import { addMemberAs, command, hello, populate, scene, setRoleAs, token, MAIN, createTable, type Table } from "../test/campaign.js";
 import { ORIGIN, createTestApp, loginAs, type TestContext } from "../test/helpers.js";
 import { multipart } from "../test/images.js";
 import { WsClient, listen, settle } from "../test/ws.js";
@@ -256,6 +256,15 @@ describe("nebbia: tessere della mappa per giocatore", () => {
     // Senza nebbia si torna al comportamento di prima.
     expect((await command(gm, { type: "fog.disable", sceneId: MAIN })).type).toBe("ack");
     expect((await ctx!.app.inject({ method: "GET", url: map.url, headers: { cookie: t.p2.cookie } })).statusCode).toBe(200);
+  });
+
+  it("admin globale che non è GM della campagna: mappa con nebbia 404, come un giocatore", async () => {
+    const { t, map } = await setup();
+    // Il ruolo è per campagna: l'admin globale che non è GM qui è trattato come giocatore (nessun bypass).
+    await setRoleAs(ctx!, t.gm.cookie, t.campaignId, t.p1.id, "admin");
+    await setRoleAs(ctx!, t.gm.cookie, t.campaignId, t.gm.id, "player");
+    expect((await ctx!.app.inject({ method: "GET", url: map.url, headers: { cookie: t.gm.cookie } })).statusCode).toBe(404);
+    expect((await ctx!.app.inject({ method: "GET", url: map.url, headers: { cookie: t.p1.cookie } })).statusCode).toBe(200);
   });
 
   it("quando la nebbia cambia le tessere si aggiornano (ETag) o spariscono (404)", async () => {

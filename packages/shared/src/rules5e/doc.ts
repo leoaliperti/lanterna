@@ -170,6 +170,12 @@ export function deriveDoc(doc: SheetDoc): DerivedSheet {
 /** Riepilogo di una scheda (nell'elenco e per la sincronizzazione con il token). */
 export interface SheetSnapshot {
   level: number;
+  /** Velocità in piedi (dopo gli effetti che la azzerano). Il GM la copia sul token per il limite di movimento. */
+  speed: number;
+  /** Modificatore di iniziativa (destrezza + bonus): il giocatore lo usa per tirare la propria. */
+  initiative: number;
+  /** Morto (tre fallimenti ai tiri contro la morte): il GM lo riporta sul token. */
+  dead: boolean;
   hp: { current: number; max: number; temp: number };
   conditions: string[];
   exhaustion: number;
@@ -181,6 +187,9 @@ export function snapshotOf(doc: SheetDoc): SheetSnapshot {
   const hp = hpStateOf(sheet, content);
   return {
     level: d.level,
+    speed: d.speed,
+    initiative: d.initiative.modifier,
+    dead: hp.dead,
     hp: { current: hp.current, max: hp.max, temp: hp.temp },
     conditions: [...sheet.conditions, ...(sheet.exhaustion > 0 ? ["exhaustion"] : [])],
     exhaustion: sheet.exhaustion,
@@ -188,12 +197,12 @@ export function snapshotOf(doc: SheetDoc): SheetSnapshot {
 }
 
 /** Documento vuoto per un nuovo personaggio (livello 1, dado vita d8, caratteristiche 10). */
-export function blankDoc(name = "", kind: "pc" | "monster" = "pc"): SheetDoc {
+export function blankDoc(name = "", kind: "pc" | "npc" | "monster" = "pc"): SheetDoc {
   return parseSheetDoc({
     sheet: {
       name,
       abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
-      classes: [{ id: kind === "pc" ? "classe" : "mostro", level: 1, hitDie: 8 }],
+      classes: [{ id: kind === "monster" ? "mostro" : "classe", level: 1, hitDie: 8 }],
     },
   });
 }

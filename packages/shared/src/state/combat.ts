@@ -96,6 +96,9 @@ export const ParticipantSchema = z
     initiative: InitiativeSchema.nullable(),
     hidden: z.boolean(),
     hideInitiative: z.boolean(),
+    /** Facoltativi: movimento già fatto in questo turno (celle) e scatto attivo. Si azzerano all'inizio del turno. */
+    moved: z.number().min(0).max(LIMITS.sceneMaxSize).optional(),
+    dashed: z.boolean().optional(),
   })
   .refine((p) => p.tokenId !== null || p.name !== null, { message: "una voce libera ha bisogno del nome" });
 export type Participant = z.infer<typeof ParticipantSchema>;
@@ -142,6 +145,9 @@ export const ParticipantViewSchema = z.strictObject({
   hidden: z.boolean().optional(),
   /** Solo GM. */
   hideInitiative: z.boolean().optional(),
+  /** Movimento già fatto in questo turno (celle) e scatto attivo: li vede tutti (il token si è mosso davanti a tutti). */
+  moved: z.number().optional(),
+  dashed: z.boolean().optional(),
 });
 export type ParticipantView = z.infer<typeof ParticipantViewSchema>;
 
@@ -234,7 +240,7 @@ export const GroupPatchSchema = z
   .refine((p) => Object.keys(p).length > 0, { message: "patch vuota" });
 export type GroupPatch = z.infer<typeof GroupPatchSchema>;
 
-const TokenKindEnum = z.enum(["pc", "monster", "object"]);
+const TokenKindEnum = z.enum(["pc", "npc", "monster", "object"]);
 
 /** Chi colpisce un'azione di gruppo, oppure cosa si seleziona. */
 export const TokenTargetSchema = z.discriminatedUnion("kind", [

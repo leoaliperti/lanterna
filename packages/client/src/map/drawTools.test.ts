@@ -270,11 +270,11 @@ describe("muri e porte", () => {
 });
 
 describe("clic sul velo senza i muri visibili", () => {
-  it("con i muri nascosti le porte non rispondono al clic", () => {
+  it("con i muri nascosti le porte restano operabili dal GM", () => {
     const spy = vi.fn();
     c.handlers = { onWallUpdate: spy };
     c.setScene(base({ wallsVisible: false, walls: [{ id: "d", door: true, open: false, segments: [0, 0, 140, 0] }] }));
     click(70, 1);
-    expect(spy).not.toHaveBeenCalled();
+    expect(spy).toHaveBeenCalledWith("d", { open: true });
   });
 });

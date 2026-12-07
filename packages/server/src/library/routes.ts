@@ -68,7 +68,7 @@ export async function libraryRoutes(app: FastifyInstance, config: AppConfig) {
           additionalProperties: false,
           properties: {
             campaignId: id,
-            kind: { type: "string", enum: ["pc", "monster", "object"] },
+            kind: { type: "string", enum: ["pc", "npc", "monster", "object"] },
             q: { type: "string", maxLength: LIBRARY_LIMITS.maxQueryLength },
             limit: { type: "integer", minimum: 1, maximum: LIBRARY_LIMITS.maxPageSize, default: 50 },
             offset: { type: "integer", minimum: 0, maximum: 100_000, default: 0 },

@@ -30,6 +30,9 @@ const BRUSHES: Array<{ id: FogBrush; label: string; key: string; icon: React.Rea
   { id: "cells", label: "Celle", key: "4", icon: <Grid3x3 size={18} /> }
 ];
 
+/** Pennelli del terreno difficile: gli stessi della nebbia, ma dipingono il terreno (vedi map/terrain.ts). */
+const TERRAIN_BRUSHES: Array<{ id: FogBrush; label: string; key: string; icon: React.ReactNode }> = BRUSHES.slice(0, 3);
+
 const WALL_MODES: Array<{ id: WallMode; label: string; key: string; icon: React.ReactNode }> = [
   { id: "draw", label: "Disegna muro", key: "1", icon: <BrickWall size={18} /> },
   { id: "door", label: "Disegna porta", key: "2", icon: <DoorClosed size={18} /> },
@@ -74,9 +77,11 @@ export function FogToolbar({ canvas, controls, isGm, hasFog, players, selectedWa
   const status =
     tool.tool === "fog"
       ? `${tool.fogMode === "reveal" ? "Rivela" : "Copri"} con ${BRUSHES.find((b) => b.id === tool.fogBrush)!.label.toLowerCase()}, per ${describeTarget(controls.target, names)}.`
-      : tool.tool === "wall"
-        ? `${WALL_MODES.find((m) => m.id === tool.wallMode)!.label}.`
-        : "Selezione.";
+      : tool.tool === "terrain"
+        ? `Terreno difficile: ${tool.fogMode === "cover" ? "aggiungi" : "togli"} con ${TERRAIN_BRUSHES.find((b) => b.id === tool.fogBrush)?.label.toLowerCase() ?? "pennello"}.`
+        : tool.tool === "wall"
+          ? `${WALL_MODES.find((m) => m.id === tool.wallMode)!.label}.`
+          : "Selezione.";
 
   return (
     <Material thickness="regular" className="a-fogbar a-enter" role="toolbar" aria-label="Strumenti della nebbia e dei muri">
@@ -118,6 +123,35 @@ export function FogToolbar({ canvas, controls, isGm, hasFog, players, selectedWa
               onValueChange={(m) => canvas.current?.setFogMode(m)}
             />
           </>
+        ) : null}
+        <span className="a-fogbar__sep" aria-hidden="true" />
+        {TERRAIN_BRUSHES.map((b) => {
+          const on = tool.tool === "terrain" && tool.fogBrush === b.id;
+          return (
+            <IconButton
+              key={`terrain-${b.id}`}
+              label={`Terreno difficile: ${b.label} (${b.key})`}
+              icon={b.icon}
+              variant={on ? "tinted" : "plain"}
+              aria-pressed={on}
+              onClick={() => {
+                canvas.current?.setTool("terrain");
+                canvas.current?.setFogBrush(b.id);
+              }}
+            />
+          );
+        })}
+        {tool.tool === "terrain" ? (
+          <SegmentedControl
+            aria-label="Cosa fa il pennello del terreno"
+            className="a-fogbar__mode"
+            options={[
+              { value: "cover", label: "Aggiungi" },
+              { value: "reveal", label: "Togli" }
+            ]}
+            value={tool.fogMode}
+            onValueChange={(m) => canvas.current?.setFogMode(m)}
+          />
         ) : null}
         <span className="a-fogbar__sep" aria-hidden="true" />
         <IconButton

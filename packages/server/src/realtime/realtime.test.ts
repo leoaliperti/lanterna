@@ -12,7 +12,7 @@ import {
   type SnapshotMessage,
 } from "@lanterna/shared";
 import { ORIGIN, createTestApp, loginAs, type TestContext } from "../test/helpers.js";
-import { MAIN, SECRET, command, createTable, hello, populate, send, type Table } from "../test/campaign.js";
+import { MAIN, SECRET, command, createTable, hello, populate, send, setRoleAs, type Table } from "../test/campaign.js";
 import { WsClient, listen, settle, upgradeStatus } from "../test/ws.js";
 import { CLOSE } from "./hub.js";
 
@@ -353,15 +353,9 @@ describe("WebSocket: riconnessione", () => {
 });
 
 describe("WebSocket: cambi di ruolo e appartenenza", () => {
-  it("cambio di ruolo: le connessioni dell'utente vengono chiuse", async () => {
+  it("cambio di ruolo nella campagna (GM): le connessioni dell'utente vengono chiuse", async () => {
     const { t, p1, p2 } = await table();
-    const res = await ctx.app.inject({
-      method: "PATCH",
-      url: `/admin/users/${t.p1.id}`,
-      headers: { origin: ORIGIN, cookie: t.gm.cookie },
-      payload: { role: "admin" },
-    });
-    expect(res.statusCode).toBe(200);
+    await setRoleAs(ctx, t.gm.cookie, t.campaignId, t.p1.id, "admin");
     expect((await p1.waitClose()).code).toBe(CLOSE.permissionsChanged);
     // Gli altri ricevono uno snapshot con i membri aggiornati.
     const snap = await p2.nextOfType("snapshot");

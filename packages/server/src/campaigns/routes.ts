@@ -5,6 +5,7 @@ import type {
   CreateCampaignRequest,
   ListCampaignsResponse,
   ListMembersResponse,
+  SetMemberRoleRequest,
 } from "@lanterna/shared";
 import { requireRole, requireSession } from "../auth/session.js";
 import type { Hub } from "../realtime/hub.js";
@@ -16,6 +17,7 @@ import {
   listCampaignsOf,
   loadMembers,
   removeMember,
+  setMemberRole,
 } from "./store.js";
 
 const id = { type: "string", minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9_-]+$" } as const;
@@ -87,6 +89,32 @@ export async function campaignRoutes(app: FastifyInstance, hub: Hub) {
     },
   );
 
+  /** Cambia il ruolo nella campagna (`admin` = GM, `player`). Solo l'admin globale, come da regola: lui assegna i GM. */
+  app.patch<{ Params: { id: string; userId: string }; Body: SetMemberRoleRequest }>(
+    "/campaigns/:id/members/:userId",
+    {
+      onRequest: onlyAdmin,
+      schema: {
+        params: { type: "object", required: ["id", "userId"], properties: { id, userId: id } },
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["role"],
+          properties: { role: { type: "string", enum: ["admin", "player"] } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const { id: campaignId, userId } = request.params;
+      const role = request.body.role === "admin" ? "gm" : "player";
+      const result = await setMemberRole(db, campaignId, userId, role);
+      if (result === "not_found") return reply.code(404).send({ error: "Membro inesistente" });
+      if (result === "last_gm") return reply.code(409).send({ error: "Deve restare almeno un GM" });
+      await hub.refreshMembers(campaignId);
+      return { members: await loadMembers(db, campaignId) };
+    },
+  );
+
   app.delete<{ Params: { id: string; userId: string } }>(
     "/campaigns/:id/members/:userId",
     {
@@ -97,7 +125,7 @@ export async function campaignRoutes(app: FastifyInstance, hub: Hub) {
       const { id: campaignId, userId } = request.params;
       const result = await removeMember(db, campaignId, userId);
       if (result === "not_found") return reply.code(404).send({ error: "Membro inesistente" });
-      if (result === "last_admin") return reply.code(409).send({ error: "Deve restare almeno un GM" });
+      if (result === "last_gm") return reply.code(409).send({ error: "Deve restare almeno un GM" });
       await hub.refreshMembers(campaignId);
       return reply.code(204).send();
     },

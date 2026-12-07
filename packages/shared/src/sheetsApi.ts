@@ -2,7 +2,7 @@ import type { SheetDoc, SheetSnapshot } from "./rules5e/doc.js";
 
 /** API REST delle schede (server: packages/server/src/sheets). */
 
-export type SheetKind = "pc" | "monster";
+export type SheetKind = "pc" | "npc" | "monster";
 
 export interface SheetSummary extends SheetSnapshot {
   id: string;

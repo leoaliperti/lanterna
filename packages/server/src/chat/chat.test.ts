@@ -15,7 +15,7 @@ import {
 } from "@lanterna/shared";
 import { randomInt as cryptoRandomInt } from "../dice/crypto-rng.js";
 import { ORIGIN, createTestApp, loginAs, type TestContext } from "../test/helpers.js";
-import { addMemberAs, createTable, hello, type Table } from "../test/campaign.js";
+import { addMemberAs, createTable, hello, setRoleAs, type Table } from "../test/campaign.js";
 import { WsClient, listen, settle } from "../test/ws.js";
 
 let ctx: TestContext;
@@ -134,6 +134,7 @@ describe("chat: pubblica e whisper", () => {
     const { port, t, gm, p1 } = await table();
     const gm2 = await loginAs(ctx.app, "admin");
     await addMemberAs(ctx, t.gm.cookie, t.campaignId, gm2.user.id);
+    await setRoleAs(ctx, t.gm.cookie, t.campaignId, gm2.user.id, "admin");
     // Il cambio di membri manda uno snapshot nuovo: si riparte dopo.
     await gm.nextOfType("snapshot");
     await p1.nextOfType("snapshot");

@@ -78,13 +78,16 @@ describe("sincronizzazione scheda -> token", () => {
     version: 1,
     updatedAt: "2026-01-01T00:00:00.000Z",
     level: 1,
+    speed: 30,
+    initiative: 0,
+    dead: false,
     hp: { current: 8, max: 8, temp: 0 },
     conditions: [],
     exhaustion: 0,
     ...over
   });
   const token = (over: Partial<TokenView> = {}) =>
-    ({ id: "t1", conditions: [{ id: "custom", name: "Benedetto" }], health: { current: 8, max: 8, temp: 0 }, ...over }) as TokenView;
+    ({ id: "t1", conditions: [{ id: "custom", name: "Benedetto" }], health: { current: 8, max: 8, temp: 0 }, speed: 30, ...over }) as TokenView;
 
   it("la barra del token viene riallineata alla scheda, anche alla prima osservazione", () => {
     const r = planTokenSync([sheet({ hp: { current: 2, max: 8, temp: 0 } })], [token()]);

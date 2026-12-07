@@ -18,6 +18,7 @@ const STATUS: Record<UserServiceError["code"], number> = {
   email_taken: 409,
   not_found: 404,
   last_admin: 409,
+  last_gm: 409,
 };
 
 function sendServiceError(reply: FastifyReply, err: unknown) {

@@ -75,6 +75,8 @@ export const TokenPatchSchema = z
     effects: EffectsSchema,
     shape: TokenShapeSchema,
     number: TokenNumberSchema.nullable(),
+    deathHp: z.number().int().min(0).nullable(),
+    speed: z.number().min(0).max(500),
   })
   .partial()
   .refine((p) => Object.keys(p).length > 0, { message: "patch vuota" });
@@ -300,6 +302,22 @@ export const CombatStartSchema = z.strictObject({
 export const CombatNextSchema = z.strictObject({ type: z.literal("combat.next"), sceneId: IdSchema });
 export const CombatPreviousSchema = z.strictObject({ type: z.literal("combat.previous"), sceneId: IdSchema });
 export const CombatEndSchema = z.strictObject({ type: z.literal("combat.end"), sceneId: IdSchema });
+/** Scatto: il giocatore, nel SUO turno, raddoppia la velocità per il turno (la cambia di nuovo con un altro dash). */
+export const CombatDashSchema = z.strictObject({ type: z.literal("combat.dash"), sceneId: IdSchema, participantId: IdSchema });
+/**
+ * Terreno difficile della scena: aggiunge (`paint`) o toglie un elenco di celle (coppie colonna, riga). Un
+ * pennello manda al massimo `TERRAIN_CHUNK_CELLS` celle per comando (il messaggio resta sotto il limite). Solo GM.
+ */
+export const TERRAIN_CHUNK_CELLS = 4000;
+export const TerrainPaintSchema = z.strictObject({
+  type: z.literal("terrain.paint"),
+  sceneId: IdSchema,
+  paint: z.boolean(),
+  cells: z
+    .array(z.number().int().min(0).max(LIMITS.sceneMaxSize))
+    .max(2 * TERRAIN_CHUNK_CELLS)
+    .refine((a) => a.length % 2 === 0, { message: "celle a coppie" }),
+});
 /** Imposta il combattimento completo di una scena (`null` = nessuno): inverso per annulla/ripeti. */
 export const CombatRestoreSchema = z.strictObject({
   type: z.literal("combat.restore"),
@@ -358,6 +376,8 @@ export const CommandSchema = z.discriminatedUnion("type", [
   CombatNextSchema,
   CombatPreviousSchema,
   CombatEndSchema,
+  CombatDashSchema,
+  TerrainPaintSchema,
   CombatRestoreSchema,
   EffectAddSchema,
   EffectUpdateSchema,

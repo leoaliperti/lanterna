@@ -89,9 +89,10 @@ describe("disposizione delle finestre", () => {
 
 describe("menu Finestre", () => {
   it("il giocatore vede solo le viste comuni; il GM anche scene e viste giocatore", () => {
-    const asPlayer = windowItems({ id: "luca", role: "player" }, viewFor(state, luca));
+    // Il permesso viene dalla vista della campagna (viewer.role), non dal ruolo globale: un admin non GM è un giocatore.
+    const asPlayer = windowItems(viewFor(state, luca));
     expect(asPlayer.map((i) => i.route.kind)).toEqual(["map", "notes", "chat", "combat"]);
-    const asGm = windowItems({ id: "gm", role: "admin" }, viewFor(state, gm));
+    const asGm = windowItems(viewFor(state, gm));
     expect(asGm.filter((i) => i.group === "scene").map((i) => i.label)).toEqual(["Scena: Cripta (in gioco)", "Scena: Bosco"]);
     expect(asGm.filter((i) => i.group === "player").map((i) => i.label)).toEqual(["Vista di Luca", "Vista di Sara"]);
   });

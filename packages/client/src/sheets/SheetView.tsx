@@ -208,7 +208,7 @@ export function SheetView({ sheetId }: SheetViewProps) {
   const props: SectionProps = { doc, kind, derived: derivedResult, change, roller, query, isGm };
 
   const formTab: TabItem[] =
-    kind === "pc" && formTpl.template && formTpl.hasPdf
+    (kind === "pc" || kind === "npc") && formTpl.template && formTpl.hasPdf
       ? [
           {
             id: "form",

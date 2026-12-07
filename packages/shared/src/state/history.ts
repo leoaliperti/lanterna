@@ -3,6 +3,7 @@ import type { Command } from "./commands.js";
 import { err, MESSAGES, type CommandError } from "./errors.js";
 import { deepEqual } from "./filter.js";
 import { applyCommand, applyCommands } from "./reducer.js";
+import { asReplay } from "./replay.js";
 import type { Actor, CampaignState, Scene, Token } from "./schema.js";
 import { canSeeToken, isGm } from "./view.js";
 import { DEFAULT_CLOCK, combatOf, fogOf } from "./schema.js";
@@ -208,7 +209,7 @@ export function undo(
   if (!entry) return err("NOT_FOUND", MESSAGES.nothingToUndo);
   const conflict = checkExpect(state, entry.expect, actor);
   if (conflict) return { ok: false, error: conflict };
-  const r = applyCommands(state, entry.inverse, actor);
+  const r = asReplay(() => applyCommands(state, entry.inverse, actor));
   if (!r.ok) return r;
   const next: HistoryEntry = {
     ...entry,

@@ -6,7 +6,8 @@ import multipart from "@fastify/multipart";
 import { eq } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { IdSchema, type UploadKind, type UploadResponse } from "@lanterna/shared";
-import { requireRole, requireSession } from "../auth/session.js";
+import { requireSession } from "../auth/session.js";
+import { requireGmSomewhere } from "../campaigns/guards.js";
 import type { AppConfig } from "../config.js";
 import { asset } from "../db/schema.js";
 import { exceedsImageLimits, sniffImage } from "./image.js";
@@ -39,13 +40,13 @@ export async function uploadRoutes(app: FastifyInstance, config: AppConfig, hub:
     limits: { fileSize: upload.maxBytes, files: 1, fields: 0, parts: 1, fieldNameSize: 32, headerPairs: 20 },
   });
 
-  const onlyAdmin = requireRole("admin");
+  const onlyGm = requireGmSomewhere(app.database.db);
 
   for (const kind of ["map", "token"] as const satisfies readonly UploadKind[]) {
     app.post(
       `/uploads/${kind}`,
       {
-        onRequest: onlyAdmin,
+        onRequest: onlyGm,
         config: { rateLimit: { max: config.rateLimit.upload.max, timeWindow: config.rateLimit.upload.timeWindowMs } },
       },
       async (request, reply) => {
@@ -113,9 +114,10 @@ export async function uploadRoutes(app: FastifyInstance, config: AppConfig, hub:
       const [, id, ext] = match;
       const row = await app.database.db.query.asset.findFirst({ where: eq(asset.id, id!) });
       if (!row || row.ext !== ext) return fail(reply, 404, "Non trovato");
-      // Nebbia (M6): la mappa di una scena con nebbia non si serve intera ai giocatori.
+      // Nebbia (M6): la mappa di una scena con nebbia non si serve intera ai giocatori. Conta il ruolo nella
+      // campagna che usa la mappa (GM = sempre), non il ruolo globale: anche un admin non GM è trattato da giocatore.
       const user = request.session!.user;
-      if (user.role !== "admin" && !hub.assetAllowed(user.id, row.id, `${ASSETS_PATH}/${row.id}.${row.ext}`)) {
+      if (!hub.assetAllowed(user.id, row.id, `${ASSETS_PATH}/${row.id}.${row.ext}`)) {
         return fail(reply, 404, "Non trovato");
       }
       const path = resolve(root, `${row.id}.${row.ext}`);

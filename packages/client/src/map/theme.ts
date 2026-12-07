@@ -52,7 +52,7 @@ export function kindColor(theme: MapTheme, kind: TokenKind): number {
     case "character":
       return theme.tint;
     case "npc":
-      return theme.orange;
+      return theme.green;
     case "monster":
       return theme.red;
     default:

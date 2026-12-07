@@ -7,7 +7,7 @@ import { TableScreen } from "./screens/TableScreen";
 import { AdminUsersScreen } from "./screens/AdminUsersScreen";
 import { BackupScreen } from "./screens/BackupScreen";
 import { ViewScreen } from "./windows/ViewScreen";
-import { isGmOnly, parseViewRoute, type SecondaryRoute } from "./windows/routes";
+import { parseViewRoute, type SecondaryRoute } from "./windows/routes";
 import "./screens/app.css";
 
 type Screen = "loading" | "login" | "table" | "view" | "admin-users" | "admin-backup" | "redirect-home";
@@ -22,16 +22,16 @@ const TITLES: Record<Exclude<Screen, "view">, string> = {
 };
 
 /**
- * Route protette. Chi non ha una sessione vede solo il login; la route admin e le viste solo-GM
- * (scena precisa, vista giocatore) sono raggiungibili solo dall'admin (UX: la verifica vera e' sul
- * server, che risponde 403 ai non admin).
+ * Route protette. Chi non ha una sessione vede solo il login. La gestione utenti (`/admin/users`, `/admin/backup`)
+ * dipende dal ruolo globale. Le viste si aprono a tutti: quelle solo-GM (scena precisa, vista giocatore) le
+ * decide il ruolo NELLA CAMPAGNA, e il server risponde 403 a chi non è GM (il client non conosce quel ruolo qui).
  */
 export function resolveScreen(path: string, status: "loading" | "anonymous" | "authenticated", role: string | undefined): Screen {
   if (status === "loading") return "loading";
   if (status === "anonymous") return "login";
   const route = parseViewRoute(path);
   if (route?.kind === "table") return "table";
-  if (route) return isGmOnly(route) && role !== "admin" ? "redirect-home" : "view";
+  if (route) return "view";
   if (path === "/admin/users" && role === "admin") return "admin-users";
   if (path === "/admin/backup" && role === "admin") return "admin-backup";
   return "redirect-home";

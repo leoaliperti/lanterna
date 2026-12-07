@@ -180,10 +180,10 @@ const ackLast = async () => {
 const sentCommands = () => cur().sent.filter((m) => m.type === "command").map((m) => (m as { command: Record<string, unknown> }).command);
 
 describe("interfaccia della nebbia nel tavolo", () => {
-  it("GM, scena senza nebbia: la scheda Nebbia attiva la nebbia con lo stato iniziale scelto", async () => {
+  it("GM, scena senza nebbia: la scheda Terreno attiva la nebbia con lo stato iniziale scelto", async () => {
     const u = userEvent.setup();
     mount(gm, base);
-    await u.click(await screen.findByRole("tab", { name: "Nebbia" }));
+    await u.click(await screen.findByRole("tab", { name: "Terreno" }));
     const panel = within(screen.getByRole("complementary", { name: "Pannello laterale" }));
     await u.click(panel.getByRole("radio", { name: "Tutto scoperto" }));
     await u.click(panel.getByRole("button", { name: "Attiva la nebbia" }));
@@ -193,7 +193,7 @@ describe("interfaccia della nebbia nel tavolo", () => {
   it("GM, nebbia attiva: rivela tutto per i giocatori scelti; copri tutto chiede conferma; luce e disattiva", async () => {
     const u = userEvent.setup();
     mount(gm, fogged);
-    await u.click(await screen.findByRole("tab", { name: "Nebbia" }));
+    await u.click(await screen.findByRole("tab", { name: "Terreno" }));
     const panel = within(screen.getByRole("complementary", { name: "Pannello laterale" }));
     // Chip dei destinatari: Tutti selezionato all'inizio.
     expect(panel.getByRole("button", { name: "Tutti" }).getAttribute("aria-pressed")).toBe("true");
@@ -236,7 +236,7 @@ describe("interfaccia della nebbia nel tavolo", () => {
   it("giocatore: nessuna scheda Nebbia e nessuno strumento GM; il controllo di vista solo se ha un token con vista", async () => {
     mount(luca, fogged);
     await screen.findByRole("button", { name: /^Annulla/ });
-    expect(screen.queryByRole("tab", { name: "Nebbia" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Terreno" })).toBeNull();
     expect(screen.queryByRole("toolbar", { name: "Strumenti della nebbia e dei muri" })).toBeNull();
     expect(screen.queryByRole("toolbar", { name: "Vista del tuo token" })).toBeNull(); // non possiede token con vista
     cleanup();

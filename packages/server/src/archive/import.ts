@@ -88,7 +88,7 @@ export interface StagedArchive {
   props: z.infer<typeof PropSchema>[];
   combats: z.infer<typeof CombatSchema>[];
   groups: z.infer<typeof GroupSchema>[];
-  sheets: { kind: "pc" | "monster"; ownerRef: string | null; tokenId: string | null; doc: SheetDoc }[];
+  sheets: { kind: "pc" | "npc" | "monster"; ownerRef: string | null; tokenId: string | null; doc: SheetDoc }[];
   content: z.infer<typeof ContentItemSchema>[];
   library: z.infer<typeof ArchiveLibraryItemSchema>[];
   chat: ChatLogEntry[] | null;
@@ -528,7 +528,9 @@ export async function commitImport(
         createdAt: now,
         updatedAt: now,
       });
-      await tx.insert(campaignMember).values(members.map((m, i) => ({ campaignId, userId: m.userId, createdAt: new Date(now.getTime() + i) })));
+      await tx.insert(campaignMember).values(
+        members.map((m, i) => ({ campaignId, userId: m.userId, role: m.role === "admin" ? ("gm" as const) : ("player" as const), createdAt: new Date(now.getTime() + i) })),
+      );
       for (const img of a.images) {
         const n = assetIds.get(img.meta.id)!;
         // La "kind" (mappa o token) non è dedotta dal contenuto: si usa quella dichiarata, che serve solo a classificare.

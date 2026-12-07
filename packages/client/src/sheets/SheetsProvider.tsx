@@ -55,7 +55,8 @@ export interface SheetsProviderProps {
  * e, per il GM, la sincronizzazione dei PF e delle condizioni dalla scheda al token collegato (vedi `planTokenSync`).
  */
 export function SheetsProvider({ campaignId, user, children, syncTokens = true }: SheetsProviderProps) {
-  const isGm = user.role === "admin";
+  // GM = ruolo nella campagna (dal server), non l'account admin: una campagna può avere più GM.
+  const isGm = useRealtimeState().view?.viewer.role === "admin";
   const [sheets, setSheets] = useState<SheetSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

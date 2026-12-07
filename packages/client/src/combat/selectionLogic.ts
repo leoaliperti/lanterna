@@ -12,7 +12,7 @@ import { conditionName, effectInput, type EffectDraft } from "./effectsLogic";
  * e' un solo `group.apply` (atomico, annullabile in un colpo) e i permessi si verificano li'.
  */
 
-export type KindFilter = "all" | "pc" | "monster" | "object";
+export type KindFilter = "all" | "pc" | "npc" | "monster" | "object";
 
 export interface Category {
   kind: KindFilter;
@@ -22,7 +22,7 @@ export interface Category {
 
 export const ALL_TOKENS: Category = { kind: "all", faction: null };
 
-export const KIND_LABELS: Record<TokenView["kind"], string> = { pc: "Personaggio", monster: "Mostro", object: "Oggetto" };
+export const KIND_LABELS: Record<TokenView["kind"], string> = { pc: "Personaggio", npc: "NPC", monster: "Mostro", object: "Oggetto" };
 
 /** Token della scena che corrispondono alla categoria. Il GM include anche quelli nascosti (solo lui li riceve). */
 export function selectByCategory(tokens: readonly TokenView[], sceneId: string, cat: Category): TokenView[] {

@@ -172,7 +172,7 @@ export function EditSection(props: EditSectionProps) {
           <h3 id="s-e-gm" className="t-headline">
             <Link2 size={16} aria-hidden="true" /> Solo GM
           </h3>
-          {kind === "pc" ? (
+          {kind !== "monster" ? (
             <Picker
               showLabel
               label="Giocatore proprietario"

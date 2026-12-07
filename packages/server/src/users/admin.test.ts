@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { addMemberAs, createCampaignAs, setRoleAs } from "../test/campaign.js";
 import {
   ORIGIN,
   PASSWORD,
@@ -263,6 +264,25 @@ describe("eliminazione e ultimo admin", () => {
       ctx.app.inject({ method: "DELETE", url: `/admin/users/${id}`, headers: { origin: ORIGIN, cookie } });
     expect((await del(other.id)).statusCode).toBe(204);
     expect((await del(me.id)).statusCode).toBe(409);
+  });
+
+  it("l'unico GM di una campagna non si elimina (409) finché non se ne nomina un altro", async () => {
+    ctx = await createTestApp();
+    const admin = await loginAs(ctx.app, "admin");
+    const gm = await loginAs(ctx.app, "player");
+    const campaignId = await createCampaignAs(ctx, admin.cookie);
+    await addMemberAs(ctx, admin.cookie, campaignId, gm.user.id);
+    // `gm` diventa l'unico GM: il creatore (admin globale) si declassa a giocatore nella campagna.
+    await setRoleAs(ctx, admin.cookie, campaignId, gm.user.id, "admin");
+    await setRoleAs(ctx, admin.cookie, campaignId, admin.user.id, "player");
+    const del = () => ctx.app.inject({ method: "DELETE", url: `/admin/users/${gm.user.id}`, headers: { origin: ORIGIN, cookie: admin.cookie } });
+    const blocked = await del();
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json().error).toContain("unico GM");
+    expect(await ctx.app.users.findById(gm.user.id)).not.toBeNull();
+    // Con un secondo GM la campagna resta governata e l'eliminazione passa.
+    await setRoleAs(ctx, admin.cookie, campaignId, admin.user.id, "admin");
+    expect((await del()).statusCode).toBe(204);
   });
 
   it("l'utente eliminato perde la sessione e non può più entrare", async () => {

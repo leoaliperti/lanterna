@@ -5,9 +5,10 @@ import {
 } from "./geometry";
 import { DrawTools, type WallMode } from "./drawTools";
 import type { FogBrush, FogMode } from "../fog/fogLogic";
-import { isMeasureTool, measureLabel, measureShape, type MeasureTool } from "./measure";
+import { pointInProp } from "./propLogic";
+import { arrowShape, cellCenterOf, extendPath, isMeasureTool, measureLabel, measureShape, snapToCellNode, type MeasureTool } from "./measure";
 import type { Shape } from "@lanterna/shared";
-import type { MapHandlers, MapScene, MapToken, Point, Rect, Size, Viewport } from "./types";
+import type { MapHandlers, MapProp, MapScene, MapToken, Point, PropPatchDraft, Rect, Size, Viewport } from "./types";
 
 /**
  * Stato e interazioni della mappa, senza DOM ne' PixiJS: riceve eventi di puntatore gia' in
@@ -28,7 +29,7 @@ export interface PointerInput {
   alt?: boolean;
 }
 
-export type Tool = "select" | MeasureTool | "fog" | "wall";
+export type Tool = "select" | MeasureTool | "fog" | "wall" | "terrain";
 
 /** Stato degli strumenti GM, per la barra fuori dal canvas. */
 export interface ToolState {
@@ -70,17 +71,22 @@ const WASD_STEP: Record<string, { dx: number; dy: number }> = {
 };
 /** Pressione prolungata (touch) che apre il menu contestuale di un token. */
 const LONG_PRESS_MS = 500;
+/** Quanto deve stare ferma la rotella (due dita) perché il token scatti alla cella. */
+const WHEEL_SETTLE_MS = 160;
 
 type Gesture =
   | { kind: "pan"; id: number; x: number; y: number; moved: boolean; clearOnTap: boolean }
   | { kind: "token"; id: number; start: Point; grabbed: string; wasSelected: boolean; additive: boolean; started: boolean; longPressed?: boolean; origins: Map<string, Point> }
   | { kind: "marquee"; id: number; start: Point; additive: boolean; base: Set<string>; started: boolean }
   | { kind: "ruler"; id: number }
-  | { kind: "measure"; id: number; tool: MeasureTool; start: Point }
+  | { kind: "measure"; id: number; tool: MeasureTool; start: Point; path?: Point[] }
   | { kind: "rotate"; id: number; tokenId: string }
   | { kind: "resize"; id: number; tokenId: string }
   | { kind: "draw"; id: number; tool: "fog" | "wall" }
   | { kind: "doorTap"; id: number; wallId: string; start: Point }
+  | { kind: "prop"; id: number; propId: string; start: Point; origin: Point; started: boolean }
+  | { kind: "propRotate"; id: number; propId: string }
+  | { kind: "propResize"; id: number; propId: string }
   | { kind: "pinch" };
 
 export class MapController {
@@ -103,6 +109,10 @@ export class MapController {
   previewCells: Rect[] = [];
   /** Anteprima di maniglia: nuovo lato o rotazione per un token. */
   handlePreview: { id: string; size?: number; rotation?: number } | null = null;
+  /** Oggetto di scena selezionato (solo GM, con la scheda Oggetti aperta). */
+  selectedProp: string | null = null;
+  /** Anteprima di un oggetto in modifica (posizione, rotazione o dimensioni). */
+  propPreview: ({ id: string } & PropPatchDraft) | null = null;
   /** Rettangolo di selezione in coordinate schermo. */
   marquee: Rect | null = null;
   ruler: RulerState | null = null;
@@ -159,7 +169,7 @@ export class MapController {
       if (!this.tokensById.has(id) || (g.kind !== "token" && scene.role !== "gm")) this.cancelGesture();
     }
     this.draw.sync();
-    if ((this.tool === "fog" && !scene.fog) || ((this.tool === "fog" || this.tool === "wall") && scene.role !== "gm")) this.setTool("select");
+    if ((this.tool === "fog" && !scene.fog) || (this.isDrawTool() && scene.role !== "gm")) this.setTool("select");
     this.invalidate();
   }
 
@@ -200,12 +210,15 @@ export class MapController {
   }
 
   setTool(tool: Tool) {
-    if ((tool === "fog" || tool === "wall") && (this.scene?.role !== "gm" || (tool === "fog" && !this.scene.fog))) return;
+    if ((tool === "fog" || tool === "wall" || tool === "terrain") && this.scene?.role !== "gm") return;
+    if (tool === "fog" && !this.scene?.fog) return;
+    // Il terreno parte a "copri" (aggiunge): "rivela" lo toglie.
+    if (tool === "terrain") this.draw.setFogMode("cover");
     if (this.tool === tool) return;
     this.tool = tool;
     this.onTool(tool);
     this.onToolState(this.toolState);
-    if (tool !== "fog" && tool !== "wall") {
+    if (tool !== "fog" && tool !== "wall" && tool !== "terrain") {
       this.draw.cancel();
       this.draw.select(null);
     } else this.draw.cancel();
@@ -262,21 +275,36 @@ export class MapController {
     return screenToMap(this.viewport, p);
   }
 
+  /** Origine della griglia: da qui si contano le celle per agganciare le misure. */
+  private gridOrigin(): Point {
+    return { x: this.scene?.grid.offsetX ?? 0, y: this.scene?.grid.offsetY ?? 0 };
+  }
+
+  /** Primo punto di una misura: freccia sul centro della cella, cerchio/cono/linea sul centro o sugli angoli. */
+  private measureStart(tool: MeasureTool, m: Point): Point {
+    if (tool === "arrow") return cellCenterOf(m, this.cell, this.gridOrigin());
+    if (tool === "circle" || tool === "cone" || tool === "line") return snapToCellNode(m, this.cell, this.gridOrigin());
+    return m;
+  }
+
   /** Maniglie di rotazione e ridimensionamento: solo GM con un singolo token selezionato. */
   handles(): HandlePositions | null {
     if (!this.scene || this.scene.role !== "gm" || this.selection.size !== 1) return null;
+    // Durante il trascinamento col mouse le maniglie spariscono e tornano al rilascio.
+    if (this.gesture?.kind === "token" && this.gesture.started) return null;
     const id = [...this.selection][0]!;
     const t = this.tokensById.get(id);
     if (!t) return null;
     const size = this.handlePreview?.id === id && this.handlePreview.size !== undefined ? this.handlePreview.size : t.size;
-    const rotation = this.handlePreview?.id === id && this.handlePreview.rotation !== undefined ? this.handlePreview.rotation : t.rotation;
     const r = tokenRadius({ size }, this.cell);
     const dist = r + (MIN_HIT_SCREEN * 1.1) / this.viewport.scale;
-    const a = (rotation * Math.PI) / 180;
+    // Rotazione sempre in alto (non segue l'angolo del token); ridimensionamento in basso a destra, sulla diagonale.
+    // Ridimensionamento: oltre la barra della vita (che sta sotto il token, larga quasi quanto lui).
+    const reach = r * 1.3 + (MIN_HIT_SCREEN * 0.5) / this.viewport.scale;
     return {
       tokenId: id,
-      rotate: { x: t.x + Math.sin(a) * dist, y: t.y - Math.cos(a) * dist },
-      resize: { x: t.x + r, y: t.y + r }
+      rotate: { x: t.x, y: t.y - dist },
+      resize: { x: t.x + reach * Math.SQRT1_2, y: t.y + reach * Math.SQRT1_2 }
     };
   }
 
@@ -322,8 +350,9 @@ export class MapController {
       this.gesture = { kind: "pan", id: e.id, x: e.x, y: e.y, moved: false, clearOnTap: false };
     } else if (e.button === 0) {
       const m = this.toMap(p);
-      if ((this.tool === "fog" || this.tool === "wall") && this.scene.role === "gm") {
-        if (this.draw.begin(this.tool, e, m)) this.gesture = { kind: "draw", id: e.id, tool: this.tool };
+      if (this.isDrawTool() && this.scene.role === "gm") {
+        this.draw.terrain = this.tool === "terrain";
+        if (this.draw.begin(this.drawKind(), e, m)) this.gesture = { kind: "draw", id: e.id, tool: this.drawKind() };
         else if (touchLike) this.gesture = { kind: "pan", id: e.id, x: e.x, y: e.y, moved: false, clearOnTap: false };
       } else if (this.tool === "ruler") {
         this.clearShapeDraft();
@@ -333,18 +362,23 @@ export class MapController {
       } else if (isMeasureTool(this.tool)) {
         this.clearRuler();
         this.clearShapeDraft();
-        this.gesture = { kind: "measure", id: e.id, tool: this.tool, start: m };
+        this.gesture = { kind: "measure", id: e.id, tool: this.tool, start: this.measureStart(this.tool, m) };
         if (this.tool === "ping") {
           const shape = measureShape("ping", m, m, this.cell);
           if (shape) this.handlers.onShape?.(shape, "end");
         }
       } else {
-        const handle = this.hitHandle(m);
-        const hit = handle ? null : this.hitToken(m);
-        if (handle) {
+        // Oggetto di scena (scheda Oggetti aperta): ha la precedenza sui token, e il suo gesto è già impostato.
+        const propGesture = this.scene.propsEditable && this.scene.role === "gm" && this.startPropGesture(e, m);
+        const handle = propGesture ? null : this.hitHandle(m);
+        const hit = propGesture || handle ? null : this.hitToken(m);
+        if (propGesture) {
+          // gesto impostato in startPropGesture
+        } else if (handle) {
           const tokenId = this.handles()!.tokenId;
           this.gesture = { kind: handle, id: e.id, tokenId };
         } else if (hit) {
+          this.selectProp(null);
           const additive = !!(e.shift || e.ctrl || e.meta);
           const wasSelected = this.selection.has(hit.id);
           if (!additive && !wasSelected) {
@@ -361,12 +395,13 @@ export class MapController {
               this.handlers.onContextMenu?.(p.x, p.y, g.grabbed);
             }, LONG_PRESS_MS);
           }
-        } else if (this.scene.role === "gm" && this.scene.wallsVisible !== false && this.draw.doorAt(m)) {
-          // Un clic su una porta la apre o la chiude (anche con lo strumento di selezione).
+        } else if (this.scene.role === "gm" && this.draw.doorAt(m)) {
+          // Un clic su una porta la apre o la chiude (anche con lo strumento di selezione e anche con i muri nascosti).
           this.gesture = { kind: "doorTap", id: e.id, wallId: this.draw.doorAt(m)!.id, start: p };
         } else if (touchLike) {
           this.gesture = { kind: "pan", id: e.id, x: e.x, y: e.y, moved: false, clearOnTap: true };
         } else {
+          this.selectProp(null);
           const additive = !!(e.shift || e.ctrl || e.meta);
           this.gesture = { kind: "marquee", id: e.id, start: p, additive, base: new Set(additive ? this.selection : []), started: false };
         }
@@ -381,8 +416,9 @@ export class MapController {
     const p = { x: e.x, y: e.y };
     if (prev) this.pointers.set(e.id, p);
     const g = this.gesture;
-    if (!g && this.scene && this.scene.role === "gm" && (this.tool === "fog" || this.tool === "wall")) {
-      this.draw.move(this.tool, e, this.toMap(p));
+    if (!g && this.scene && this.scene.role === "gm" && this.isDrawTool()) {
+      this.draw.terrain = this.tool === "terrain";
+      this.draw.move(this.drawKind(), e, this.toMap(p));
       return;
     }
     if (!g && this.scene) this.updateHover(this.toMap(p));
@@ -430,6 +466,7 @@ export class MapController {
             const t = this.tokensById.get(id);
             if (t && this.canMove(id)) g.origins.set(id, { x: t.x, y: t.y });
           }
+          for (const [id, o] of g.origins) this.handlers.onMoveStart?.(id, o, this.tokensById.get(id)?.size ?? 1);
         }
         const s = this.viewport.scale;
         const dx = (e.x - g.start.x) / s;
@@ -468,12 +505,53 @@ export class MapController {
         break;
       }
       case "measure": {
-        if (g.tool === "ping") break;
-        const shape = measureShape(g.tool, g.start, this.toMap(p), this.cell);
-        if (!shape || !this.scene) break;
+        if (g.tool === "ping" || !this.scene) break;
+        const m = this.toMap(p);
+        let shape: Shape | null;
+        if (g.tool === "arrow") {
+          // La freccia segue le celle attraversate: il percorso si allunga cella per cella.
+          g.path = extendPath(g.path ?? [g.start], cellCenterOf(m, this.cell, this.gridOrigin()), this.cell);
+          shape = arrowShape(g.path);
+        } else {
+          // Cerchio, cono e linea finiscono solo sul centro o sugli angoli di una cella.
+          const end = g.tool === "ruler" ? m : snapToCellNode(m, this.cell, this.gridOrigin());
+          shape = measureShape(g.tool, g.start, end, this.cell);
+        }
+        if (!shape) break;
         this.shapeDraft = { shape, text: measureLabel(shape, this.cell, this.scene.scale) };
         this.onRuler(this.shapeDraft.text);
         this.handlers.onShape?.(shape, "draft");
+        this.invalidate();
+        break;
+      }
+      case "prop": {
+        const s = this.viewport.scale;
+        if (!g.started) {
+          if (Math.hypot(e.x - g.start.x, e.y - g.start.y) < DRAG_THRESHOLD_MOUSE) break;
+          g.started = true;
+        }
+        this.propPreview = { id: g.propId, x: g.origin.x + (e.x - g.start.x) / s, y: g.origin.y + (e.y - g.start.y) / s };
+        this.invalidate();
+        break;
+      }
+      case "propRotate": {
+        const o = this.propById(g.propId);
+        if (!o) return;
+        const raw = angleFrom(o, this.toMap(p));
+        this.propPreview = { id: o.id, rotation: e.alt ? Math.round(raw) : snapAngle(raw) };
+        this.invalidate();
+        break;
+      }
+      case "propResize": {
+        const o = this.propById(g.propId);
+        if (!o) return;
+        const m = this.toMap(p);
+        const a = (-o.rotation * Math.PI) / 180;
+        const dx = m.x - o.x;
+        const dy = m.y - o.y;
+        const lx = dx * Math.cos(a) - dy * Math.sin(a);
+        const ly = dx * Math.sin(a) + dy * Math.cos(a);
+        this.propPreview = { id: o.id, width: Math.max(4, Math.round(2 * Math.abs(lx))), height: Math.max(4, Math.round(2 * Math.abs(ly))) };
         this.invalidate();
         break;
       }
@@ -522,6 +600,7 @@ export class MapController {
             const origin = g.origins.get(id)!;
             if (pos.x !== origin.x || pos.y !== origin.y) this.handlers.onMoveToken?.(id, pos.x, pos.y);
           }
+          for (const id of g.origins.keys()) this.handlers.onMoveEnd?.(id);
         } else if (g.additive) {
           const next = new Set(this.selection);
           if (g.wasSelected) next.delete(g.grabbed);
@@ -545,6 +624,11 @@ export class MapController {
           this.selection = new Set();
           this.emitSelection();
         }
+        break;
+      case "prop":
+      case "propRotate":
+      case "propResize":
+        this.commitPropPreview();
         break;
       case "rotate": {
         const hp = this.handlePreview;
@@ -595,10 +679,49 @@ export class MapController {
     if (this.gesture && (this.gesture.kind === "pinch" ? this.pointers.size < 2 : this.gesture.id === e.id)) this.cancelGesture();
   }
 
-  wheel(x: number, y: number, deltaY: number, deltaMode = 0, ctrl = false) {
-    const dy = deltaMode === 1 ? deltaY * 16 : deltaMode === 2 ? deltaY * 400 : deltaY;
-    const factor = Math.exp(-dy * (ctrl ? 0.01 : 0.0015));
-    this.zoomBy(factor, { x, y });
+  /**
+   * Rotella e trackpad. Con Ctrl (il pizzico del trackpad, o la rotella con Ctrl) si zooma. Senza Ctrl il
+   * trascinamento a due dita sposta il token sotto il puntatore, se può muoverlo, e altrimenti scorre la mappa.
+   */
+  wheel(x: number, y: number, deltaX: number, deltaY: number, deltaMode = 0, ctrl = false) {
+    const scaleOf = (v: number) => (deltaMode === 1 ? v * 16 : deltaMode === 2 ? v * 400 : v);
+    if (ctrl) {
+      this.zoomBy(Math.exp(-scaleOf(deltaY) * 0.01), { x, y });
+      return;
+    }
+    const dx = scaleOf(deltaX);
+    const dy = scaleOf(deltaY);
+    const hit = this.scene ? this.hitToken(this.toMap({ x, y })) : null;
+    if (hit && this.canMove(hit.id)) {
+      if (!this.wheelOrigins.has(hit.id)) this.wheelOrigins.set(hit.id, { x: hit.x, y: hit.y, size: hit.size });
+      const cur = this.preview.get(hit.id) ?? { x: hit.x, y: hit.y };
+      this.preview.set(hit.id, { x: cur.x + dx / this.viewport.scale, y: cur.y + dy / this.viewport.scale });
+      this.armWheelCommit(hit.id);
+      this.invalidate();
+      return;
+    }
+    this.setViewport({ ...this.viewport, x: this.viewport.x - dx, y: this.viewport.y - dy });
+  }
+
+  /** Il trascinamento a due dita finisce quando la rotella sta ferma: il token scatta alla cella e il server lo sposta. */
+  private wheelTimer: ReturnType<typeof setTimeout> | null = null;
+  private wheelOrigins = new Map<string, { x: number; y: number; size: number }>();
+  private armWheelCommit(id: string) {
+    if (this.wheelTimer) clearTimeout(this.wheelTimer);
+    this.wheelTimer = setTimeout(() => {
+      this.wheelTimer = null;
+      const p = this.preview.get(id);
+      this.preview.delete(id);
+      const from = this.wheelOrigins.get(id);
+      this.wheelOrigins.delete(id);
+      const t = this.tokensById.get(id);
+      if (p && t && this.scene) {
+        if (from) this.handlers.onNudge?.(id, { x: from.x, y: from.y }, from.size);
+        const pos = resolveDropPosition(p, t.size, this.scene.grid, this.scene.background);
+        this.handlers.onMoveToken?.(id, pos.x, pos.y);
+      }
+      this.invalidate();
+    }, WHEEL_SETTLE_MS);
   }
 
   /* ---------------- tastiera ---------------- */
@@ -610,17 +733,28 @@ export class MapController {
     if (!movable.length || this.cell <= 0) return false;
     for (const id of movable) {
       const t = this.tokensById.get(id)!;
+      this.handlers.onNudge?.(id, { x: t.x, y: t.y }, t.size);
       const p = resolveDropPosition({ x: t.x + dx * this.cell, y: t.y + dy * this.cell }, t.size, this.scene.grid, this.scene.background);
       this.handlers.onMoveToken?.(id, p.x, p.y);
     }
     return true;
   }
 
+  /** Strumenti che disegnano col pennello: nebbia, muri e terreno difficile. */
+  private isDrawTool(): boolean {
+    return this.tool === "fog" || this.tool === "wall" || this.tool === "terrain";
+  }
+
+  /** Il pennello del `DrawTools` per lo strumento corrente (il terreno usa i pennelli della nebbia). */
+  private drawKind(): "fog" | "wall" {
+    return this.tool === "wall" ? "wall" : "fog";
+  }
+
   /** Ritorna true se il tasto e' stato gestito (il chiamante fa preventDefault). */
   keyDown(key: string, shift = false): boolean {
     if (!this.scene) return false;
     if (this.scene.role === "gm") {
-      if ((this.tool === "fog" || this.tool === "wall") && this.draw.key(this.tool, key)) {
+      if (this.isDrawTool() && this.draw.key(this.drawKind(), key)) {
         this.onToolState(this.toolState);
         return true;
       }
@@ -635,6 +769,8 @@ export class MapController {
       if (key === "n" || key === "N") return this.scene.fog ? toggle("fog") : false;
       if (key === "b" || key === "B") return toggle("wall");
     }
+    // Invio chiude gli spettri; senza spettri lascia il tasto alla chat (vedi chat/shortcuts.ts).
+    if (key === "Enter") return this.handlers.onMoveConfirm?.() ?? false;
     switch (key) {
       case " ":
         this.spaceDown = true;
@@ -671,7 +807,7 @@ export class MapController {
       case "P":
         return this.toggleMeasure("ping");
       case "Escape": {
-        if (this.tool === "fog" || this.tool === "wall") {
+        if (this.isDrawTool()) {
           if (!this.draw.cancel()) this.setTool("select");
           this.onToolState(this.toolState);
           this.invalidate();
@@ -792,7 +928,79 @@ export class MapController {
     this.preview = new Map();
     this.previewCells = [];
     this.handlePreview = null;
+    this.propPreview = null;
     this.marquee = null;
+  }
+
+  /* ---------------- oggetti di scena ---------------- */
+
+  private propById(id: string): MapProp | null {
+    return this.scene?.objects?.find((o) => o.id === id) ?? null;
+  }
+
+  /** Oggetto sotto il puntatore: il più in alto (sopra i token, poi a terra, poi lo sfondo). */
+  private propAt(m: Point): MapProp | null {
+    const rank: Record<MapProp["layer"], number> = { background: 0, ground: 1, above: 2 };
+    let best: MapProp | null = null;
+    for (const o of this.scene?.objects ?? []) {
+      if (!pointInProp(o, m.x, m.y)) continue;
+      if (!best || rank[o.layer] >= rank[best.layer]) best = o;
+    }
+    return best;
+  }
+
+  /** Maniglie di rotazione (in alto) e ridimensionamento (in basso a destra) dell'oggetto selezionato. */
+  propHandles(): { propId: string; rotate: Point; resize: Point } | null {
+    if (!this.scene?.propsEditable || !this.selectedProp) return null;
+    const base = this.propById(this.selectedProp);
+    if (!base) return null;
+    const o = this.propPreview?.id === base.id ? { ...base, ...this.propPreview } : base;
+    const a = (o.rotation * Math.PI) / 180;
+    const reach = MIN_HIT_SCREEN / this.viewport.scale;
+    const dist = o.height / 2 + reach * 1.1;
+    const at = (lx: number, ly: number): Point => ({ x: o.x + lx * Math.cos(a) - ly * Math.sin(a), y: o.y + lx * Math.sin(a) + ly * Math.cos(a) });
+    return { propId: base.id, rotate: at(0, -dist), resize: at(o.width / 2, o.height / 2) };
+  }
+
+  /** Il gesto su un oggetto (maniglia o corpo) parte solo a scheda Oggetti aperta. True se ha preso il puntatore. */
+  private startPropGesture(e: PointerInput, m: Point): boolean {
+    const h = this.propHandles();
+    if (h) {
+      const reach = (MIN_HIT_SCREEN / this.viewport.scale) ** 2;
+      const d2 = (q: Point) => (q.x - m.x) ** 2 + (q.y - m.y) ** 2;
+      if (d2(h.rotate) <= reach) {
+        this.gesture = { kind: "propRotate", id: e.id, propId: h.propId };
+        return true;
+      }
+      if (d2(h.resize) <= reach) {
+        this.gesture = { kind: "propResize", id: e.id, propId: h.propId };
+        return true;
+      }
+    }
+    const prop = this.propAt(m);
+    if (!prop) return false;
+    this.selectProp(prop.id);
+    this.gesture = { kind: "prop", id: e.id, propId: prop.id, start: { x: e.x, y: e.y }, origin: { x: prop.x, y: prop.y }, started: false };
+    return true;
+  }
+
+  /** Seleziona un oggetto (togliendo la selezione dei token) o, con `null`, toglie quella dell'oggetto. */
+  private selectProp(id: string | null) {
+    if (id !== null && this.selection.size > 0) {
+      this.selection = new Set();
+      this.emitSelection();
+    }
+    if (this.selectedProp === id) return;
+    this.selectedProp = id;
+    this.invalidate();
+  }
+
+  /** Rilascio di un gesto su un oggetto: manda una sola modifica, se c'è stata un'anteprima. */
+  private commitPropPreview() {
+    const pv = this.propPreview;
+    if (!pv) return;
+    const { id, ...patch } = pv;
+    if (Object.keys(patch).length > 0) this.handlers.onPropUpdate?.(id, patch);
   }
 
   private cancelGesture() {

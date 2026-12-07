@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { defaultTtlMs, type CampaignView, type EphemeralAudience, type Shape } from "@lanterna/shared";
-import type { MapCanvasHandle, MapEphemeral, MapPulse, ShapePhase } from "../map";
+import type { MapCanvasHandle, MapEphemeral, MapPulse, Point, ShapePhase } from "../map";
 import { commandErrorToast } from "../realtime/errors";
 import { useRealtimeClient } from "../realtime/RealtimeProvider";
 import { useToast } from "../ui";
@@ -11,6 +11,18 @@ import { EphemeralStore, isShapeMessage, shapesOfScene } from "./ephemeralStore"
 const PULSE_LIFETIME_MS = 2500;
 /** Pausa minima fra due invii durante il trascinamento (il server accetta ~10 al secondo). */
 const DRAFT_INTERVAL_MS = 120;
+/** Lo spettro dura quanto il trascinamento (o fino a Invio). Il server non accetta più di 30 s. */
+const GHOST_DRAG_TTL_MS = 30_000;
+/** Spostamento da tastiera fuori dal combattimento: lo spettro dura poco; in combattimento resta fino a Invio (o 30 s). */
+const GHOST_KEY_TTL_MS = 8_000;
+
+/** Lo spettro di un token mosso: dov'era all'inizio dello spostamento. Visibile a tutti (il server lo ritaglia per la nebbia). */
+export interface GhostHandlers {
+  onMoveStart: (tokenId: string, from: Point, size: number) => void;
+  onMoveEnd: (tokenId: string) => void;
+  onNudge: (tokenId: string, from: Point, size: number) => void;
+  onMoveConfirm: () => boolean;
+}
 
 export interface CombatFeed {
   /** Forme effimere vive sulla scena mostrata (ricevute e create qui). */
@@ -20,6 +32,8 @@ export interface CombatFeed {
   setAudience: (a: EphemeralAudience) => void;
   onShape: (shape: Shape, phase: ShapePhase) => void;
   onShapeCancel: () => void;
+  /** Spettri dei token in movimento (da passare alla mappa). */
+  ghostHandlers: GhostHandlers;
 }
 
 interface FeedOptions {
@@ -125,6 +139,52 @@ export function useCombatFeed({ view, sceneId, mapRef }: FeedOptions): CombatFee
     if (id) void client.clearEphemeral(id);
   }, [client]);
 
+  /* Spettri: un token per voce, con la scadenza che il server applica. Lo spostamento non sposta lo spettro: resta dov'era. */
+  const ghosts = useRef(new Map<string, { id: string; until: number }>());
+  const hideGhost = useCallback(
+    (tokenId: string) => {
+      const ghost = ghosts.current.get(tokenId);
+      if (!ghost) return;
+      ghosts.current.delete(tokenId);
+      store.remove(self, ghost.id);
+      void client.clearEphemeral(ghost.id);
+    },
+    [client, store, self]
+  );
+  const showGhost = useCallback(
+    (tokenId: string, from: Point, size: number, ttlMs: number, keepExisting: boolean) => {
+      const scene = sceneRef.current;
+      const cell = viewRef.current.scenes.find((s) => s.id === scene)?.grid.cellSize ?? 0;
+      if (!scene || cell <= 0) return;
+      const live = ghosts.current.get(tokenId);
+      if (live && keepExisting && live.until > Date.now()) return; // già lì: resta la partenza originale
+      hideGhost(tokenId);
+      const id = newId();
+      ghosts.current.set(tokenId, { id, until: Date.now() + ttlMs });
+      const shape: Shape = { kind: "ghost", x: from.x, y: from.y, radius: (size * cell) / 2 };
+      store.add({ id, authorId: self, sceneId: scene, shape, ttlMs });
+      void client.showEphemeral({ id, sceneId: scene, audience: "all", shape, ttlMs });
+    },
+    [client, store, self, hideGhost]
+  );
+  const ghostHandlers = useMemo<GhostHandlers>(
+    () => ({
+      onMoveStart: (tokenId, from, size) => showGhost(tokenId, from, size, GHOST_DRAG_TTL_MS, false),
+      onMoveEnd: (tokenId) => hideGhost(tokenId),
+      onNudge: (tokenId, from, size) => {
+        const v = viewRef.current;
+        const inCombat = v.combats?.some((c) => c.sceneId === sceneRef.current && c.started) ?? false;
+        showGhost(tokenId, from, size, inCombat ? GHOST_DRAG_TTL_MS : GHOST_KEY_TTL_MS, true);
+      },
+      onMoveConfirm: () => {
+        const ids = [...ghosts.current.keys()];
+        for (const tokenId of ids) hideGhost(tokenId);
+        return ids.length > 0;
+      }
+    }),
+    [showGhost, hideGhost]
+  );
+
   const live = useMemo(() => shapesOfScene(shapes, sceneId), [shapes, sceneId]);
-  return { shapes: live, pulses, audience, setAudience, onShape, onShapeCancel };
+  return { shapes: live, pulses, audience, setAudience, onShape, onShapeCancel, ghostHandlers };
 }

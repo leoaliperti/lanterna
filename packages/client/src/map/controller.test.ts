@@ -18,7 +18,7 @@ function scene(over: Partial<MapScene> = {}): MapScene {
 
 function setup(over: Partial<MapScene> = {}) {
   const c = new MapController();
-  const h = { onMoveToken: vi.fn(), onResizeToken: vi.fn(), onRotateToken: vi.fn(), onSelectionChange: vi.fn(), onViewportChange: vi.fn() };
+  const h = { onMoveToken: vi.fn(), onPropUpdate: vi.fn(), onResizeToken: vi.fn(), onRotateToken: vi.fn(), onSelectionChange: vi.fn(), onViewportChange: vi.fn() };
   c.handlers = h;
   c.init({ x: 0, y: 0, scale: 1 }); // viewport identita': schermo = mappa
   c.setSize(1000, 800);
@@ -192,10 +192,30 @@ describe("viewport", () => {
   it("la rotella zooma centrando sul cursore", () => {
     const { c } = setup();
     const before = { x: 400, y: 300 };
-    c.wheel(before.x, before.y, -200);
+    c.wheel(before.x, before.y, 0, -200, 0, true);
     expect(c.viewport.scale).toBeGreaterThan(1);
     expect((before.x - c.viewport.x) / c.viewport.scale).toBeCloseTo(400);
     expect((before.y - c.viewport.y) / c.viewport.scale).toBeCloseTo(300);
+  });
+  it("due dita sul trackpad senza Ctrl non zoomano: scorrono la mappa", () => {
+    const { c } = setup();
+    const scale = c.viewport.scale;
+    c.wheel(400, 300, 30, 40);
+    expect(c.viewport.scale).toBe(scale);
+    expect(c.viewport.x).toBeCloseTo(-30);
+    expect(c.viewport.y).toBeCloseTo(-40);
+  });
+  it("due dita sopra un token che si può muovere lo spostano, e scattano alla cella quando si fermano", () => {
+    vi.useFakeTimers();
+    try {
+      const { c, h } = setup();
+      c.wheel(125, 125, 60, 0); // sopra il token "a" (centro 125,125)
+      expect(h.onMoveToken).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(200);
+      expect(h.onMoveToken).toHaveBeenCalledExactlyOnceWith("a", 175, 125);
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it("tasto centrale e spazio+trascinamento fanno scorrere la mappa", () => {
     const { c } = setup();
@@ -289,5 +309,44 @@ describe("tastiera", () => {
     expect(c.viewport.scale).toBeCloseTo(1.25);
     c.keyDown("0");
     expect(c.viewport.scale).toBeCloseTo(Math.min(1, (800 - 48) / 800, (1000 - 48) / 1000));
+  });
+});
+
+describe("oggetti di scena", () => {
+  const prop = { id: "pr1", url: "/x.png", x: 400, y: 400, width: 100, height: 60, rotation: 0, layer: "ground" as const, opacity: 1, fade: false };
+
+  it("a scheda Oggetti chiusa l'oggetto non si seleziona: il token sotto resta il bersaglio", () => {
+    const { c, h } = setup({ role: "gm", objects: [prop], propsEditable: false, tokens: [tok("a", 400, 400)] });
+    drag(c, [400, 400], [450, 430]);
+    expect(c.selectedProp).toBeNull();
+    expect(c.selection.has("a")).toBe(true);
+    expect(h.onMoveToken).toHaveBeenCalled();
+  });
+
+  it("con la scheda Oggetti aperta l'oggetto ha la precedenza sul token e si sposta col mouse", () => {
+    const { c, h } = setup({ role: "gm", objects: [prop], propsEditable: true, tokens: [tok("a", 400, 400)] });
+    drag(c, [400, 400], [450, 430]);
+    expect(c.selectedProp).toBe("pr1");
+    expect(h.onPropUpdate).toHaveBeenCalledExactlyOnceWith("pr1", { x: 450, y: 430 });
+    expect(h.onMoveToken).not.toHaveBeenCalled();
+  });
+
+  it("la maniglia di rotazione in alto ruota l'oggetto selezionato", () => {
+    const { c, h } = setup({ role: "gm", objects: [prop], propsEditable: true });
+    c.pointerDown(ptr(400, 400)); // seleziona
+    c.pointerUp(ptr(400, 400));
+    const rot = c.propHandles()!.rotate;
+    drag(c, [rot.x, rot.y], [rot.x + 100, rot.y + 100]); // trascina la maniglia verso destra e in basso
+    const [id, patch] = h.onPropUpdate.mock.calls[0]!;
+    expect(id).toBe("pr1");
+    expect(patch.rotation).toBeGreaterThan(0);
+    expect(patch.rotation).toBeLessThan(360);
+  });
+
+  it("un oggetto ruotato si sceglie nella sua forma ruotata", () => {
+    const { c } = setup({ role: "gm", objects: [{ ...prop, width: 200, height: 20, rotation: 90 }], propsEditable: true });
+    // ruotato di 90 gradi: l'asse lungo va verticale, quindi il punto (500, 400) (fuori dalla larghezza originale) è dentro
+    c.pointerDown(ptr(400, 500));
+    expect(c.selectedProp).toBe("pr1");
   });
 });

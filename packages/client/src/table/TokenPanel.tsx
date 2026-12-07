@@ -7,9 +7,9 @@ import { EmptyState } from "../screens/EmptyState";
 import { ConditionIcon } from "./conditions";
 import { permissionsFor } from "./permissions";
 
-export type TokenFilter = "all" | "pc" | "monster" | "object";
+export type TokenFilter = "all" | "pc" | "npc" | "monster" | "object";
 
-const KIND_LABEL: Record<TokenView["kind"], string> = { pc: "Personaggio", monster: "Mostro", object: "Oggetto" };
+const KIND_LABEL: Record<TokenView["kind"], string> = { pc: "Personaggio", npc: "NPC", monster: "Mostro", object: "Oggetto" };
 
 export function filterTokens(tokens: readonly TokenView[], query: string, filter: TokenFilter): TokenView[] {
   const q = query.trim().toLocaleLowerCase("it");
@@ -50,6 +50,7 @@ export function TokenPanel({ view, tokens, canCreate, onCreate, onOpen }: TokenP
         options={[
           { value: "all", label: "Tutti" },
           { value: "pc", label: "PG" },
+          { value: "npc", label: "NPC" },
           { value: "monster", label: "Mostri" },
           { value: "object", label: "Oggetti" }
         ]}

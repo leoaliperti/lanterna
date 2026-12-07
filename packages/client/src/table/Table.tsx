@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CloudFog, Crosshair, Eye, EyeOff, Layers, Library, Map as MapIcon, MessageSquare, Pencil, Redo2, ScrollText, Shapes, ShieldCheck, Swords, Trash2, Undo2, Users, WifiOff } from "lucide-react";
+import { CloudFog, Crosshair, Eye, EyeOff, Layers, Library, Map as MapIcon, MessageSquare, Pencil, Redo2, History, ScrollText, Shapes, ShieldCheck, Swords, Trash2, Undo2, Users, WifiOff } from "lucide-react";
 import type { CampaignView, FogShape, TokenView, WallPatch } from "@lanterna/shared";
 import { userErrorMessage, type SessionUser } from "../api/client";
-import { MapCanvas, type MapCanvasHandle, type Point } from "../map";
+import { MapCanvas, type MapCanvasHandle, type Point, type PropPatchDraft } from "../map";
 import { fogShapeCommand, fogTarget, type FogMode } from "../fog/fogLogic";
+import { cellsOfShape, terrainCommands } from "../map/terrain";
 import { wallAddCommand, wallRemoveCommand, wallUpdateCommand } from "../fog/wallLogic";
 import { Button, IconButton, Material, PointMenu, Spinner, useToast, type MenuItemSpec } from "../ui";
 import { ActionButtons } from "../combat/ActionButtons";
 import { ActionSheet, type ActionRequest } from "../combat/ActionSheet";
+import { InitiativePrompt } from "../combat/InitiativePrompt";
+import { DeathSavePrompt } from "../combat/DeathSavePrompt";
 import { addTokenCommand, combatOf, tokensToAdd, turnTokenId } from "../combat/combatLogic";
 import { CombatModeBar } from "../combat/CombatModeBar";
 import { GameLogPanel } from "../log/GameLogPanel";
@@ -87,7 +90,7 @@ function TableContent({ user, campaignName, mapOnly }: TableProps) {
   const actions = (
     <>
       <ConnectionDot />
-      <WindowsMenu user={user} view={view} />
+      <WindowsMenu view={view} />
       <IconButton label="Annulla (Cmd/Ctrl+Z)" icon={<Undo2 size={20} />} disabled={!connected} onClick={() => void commands.undo()} />
       <IconButton label="Ripeti (Maiusc+Cmd/Ctrl+Z)" icon={<Redo2 size={20} />} disabled={!connected} onClick={() => void commands.redo()} />
     </>
@@ -157,9 +160,17 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
   const focusChat = useCallback(() => chatStore.requestFocus(), [chatStore]);
   useChatShortcuts(focusChat);
   const [helpOpen, setHelpOpen] = useState(false);
+  // Scheda del pannello visibile: la scheda Oggetti abilita la modifica degli oggetti sulla mappa.
+  const [visibleTab, setVisibleTab] = useState<string | null>(null);
   const openHelp = useCallback(() => setHelpOpen(true), []);
   useHelpShortcut(openHelp);
-  const onVisibleTab = useCallback((tab: string | null) => chatStore.setPanelVisible(tab === "chat"), [chatStore]);
+  const onVisibleTab = useCallback(
+    (tab: string | null) => {
+      setVisibleTab(tab);
+      chatStore.setPanelVisible(tab === "chat");
+    },
+    [chatStore]
+  );
   const focusRequest = useMemo(() => ({ tab: "chat", nonce: chat.focusNonce }), [chat.focusNonce]);
 
   // Il GM guarda la scena che sceglie; senza scelta (e senza scena in gioco) la prima.
@@ -192,9 +203,9 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
       pulses: feed.pulses,
       turnTokenId: turnToken
     });
-    // Vista giocatore (sola lettura): nessun token trascinabile.
-    return readOnly ? { ...s, movableTokenIds: [] } : s;
-  }, [view, scene, mapFog, mapWalls, controls.walls, wallTool, perms.isGm, sight, feed.shapes, feed.pulses, turnToken, readOnly]);
+    // Vista giocatore (sola lettura): nessun token trascinabile. Gli oggetti si modificano solo con la scheda aperta.
+    return readOnly ? { ...s, movableTokenIds: [], propsEditable: false } : { ...s, propsEditable: visibleTab === "props" && perms.isGm };
+  }, [view, scene, mapFog, mapWalls, controls.walls, wallTool, perms.isGm, sight, feed.shapes, feed.pulses, turnToken, readOnly, visibleTab]);
   const hasVisionToken = useMemo(() => (scene ? view.tokens.some((t) => t.sceneId === scene.id && t.vision) : false), [view.tokens, scene]);
   const selectedWall = useMemo(() => mapWalls.find((w) => w.id === controls.selectedWall) ?? null, [mapWalls, controls.selectedWall]);
   const sceneTokens = useMemo(() => (scene ? tokensOfScene(view, scene.id) : []), [view, scene]);
@@ -207,6 +218,7 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
 
   const onClockChange = useCallback((c: { day: number; minute: number }) => void run({ type: "clock.set", day: c.day, minute: c.minute }), [run]);
   const onMoveToken = useCallback((id: string, x: number, y: number) => void run({ type: "token.move", tokenId: id, x, y }), [run]);
+  const onPropUpdate = useCallback((propId: string, patch: PropPatchDraft) => void run({ type: "prop.update", propId, patch }), [run]);
   const onResizeToken = useCallback((id: string, size: number) => void run({ type: "token.update", tokenId: id, patch: { size } }), [run]);
   const onRotateToken = useCallback(
     (id: string, deg: number) => void run({ type: "token.update", tokenId: id, patch: { rotation: ((deg % 360) + 360) % 360 } }),
@@ -222,6 +234,15 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
       if (sceneId) void run(fogShapeCommand(mode, sceneId, shape, fogTarget(targetKey ? targetKey.split(",") : [])));
     },
     [run, sceneId, targetKey]
+  );
+  // Terreno difficile: il pennello dipinge (o toglie) le celle; il server riceve solo quelle che cambiano.
+  const onTerrainShape = useCallback(
+    (shape: FogShape, mode: FogMode) => {
+      if (!scene) return;
+      const cells = cellsOfShape(shape, scene.grid, scene.width, scene.height);
+      for (const cmd of terrainCommands(scene.id, cells, mode === "cover")) void run(cmd);
+    },
+    [run, scene]
   );
   const onWallAdd = useCallback(
     (a: Point, b: Point, door: boolean) => {
@@ -344,7 +365,7 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
           {
             id: "log",
             label: "Registro",
-            icon: <ScrollText size={16} />,
+            icon: <History size={16} />,
             content: <GameLogPanel campaignId={view.campaignId} />
           }
         ]
@@ -375,7 +396,7 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
       ? [
           {
             id: "fog",
-            label: "Nebbia",
+            label: "Terreno",
             icon: <CloudFog size={16} />,
             content: <FogPanel view={view} scene={scene} controls={controls} />
           },
@@ -449,10 +470,13 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
             {...mapScene}
             label={`Mappa: ${scene.name}`}
             onMoveToken={readOnly ? undefined : onMoveToken}
+            onPropUpdate={readOnly ? undefined : onPropUpdate}
+            {...(readOnly ? {} : feed.ghostHandlers)}
             onResizeToken={perms.isGm ? onResizeToken : undefined}
             onRotateToken={perms.isGm ? onRotateToken : undefined}
             onSelectionChange={setSelected}
             onFogShape={perms.isGm ? onFogShape : undefined}
+            onTerrainShape={perms.isGm ? onTerrainShape : undefined}
             onWallAdd={perms.isGm ? onWallAdd : undefined}
             onWallUpdate={perms.isGm ? onWallUpdate : undefined}
             onWallRemove={perms.isGm ? onWallRemove : undefined}
@@ -532,6 +556,8 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
       )}
 
       <ShortcutsHelp open={helpOpen} onOpenChange={setHelpOpen} isGm={perms.isGm} />
+      {perms.isGm ? null : <InitiativePrompt view={view} />}
+      {perms.isGm ? null : <DeathSavePrompt view={view} />}
       {readOnly ? null : (
         <>
           <TokenEditor

@@ -217,7 +217,7 @@ Tutte le rotte verificano sessione e ruolo lato server (`requireSession`, `requi
 | `POST /uploads/map`, `POST /uploads/token` | admin | multipart con un solo file |
 | `GET /assets/:uuid.:ext` | autenticato | file caricato; 404 ai giocatori per una mappa usata da una scena con nebbia (M6) |
 | `GET /campaigns/:id/scenes/:sceneId/tiles/:col/:row` | GM; giocatore membro, scena attiva con nebbia, tessera almeno in parte rivelata | tessera della mappa mascherata per l'utente; ogni rifiuto = stesso 404 (vedi [docs/FOG.md](FOG.md)). M9: `?viewAs=<userId>` = la tessera come la riceve quel membro, solo GM della campagna (giocatore verso un altro: 403; verso se stesso: come senza parametro) |
-| `GET /campaigns/:id/log` `?format=json\|text&since=<ms>` | admin: tutto; giocatore membro: solo ciò che vedeva | log di sessione (vedi "Chat e dadi") |
+| `GET /campaigns/:id/log` `?format=json\|text&since=<ms>` | GM della campagna: tutto; giocatore membro: solo ciò che vedeva | log di sessione (vedi "Chat e dadi") |
 
 Lo schema ammette più campagne per istanza (oggi se ne usa una).
 
@@ -383,7 +383,7 @@ Dettagli e regole in `docs/COMBAT.md`.
 
 ## Esportazione e importazione di campagna, libreria di token (M10, REST)
 
-Nessun cambiamento a protocollo WebSocket e stato condiviso: sono risorse REST **solo admin** (403 al giocatore, verificato prima di leggere il corpo). Tipi in `packages/shared/src/campaignIo.ts` e `library.ts`; server in `packages/server/src/archive/` e `library/`. La nuova campagna importata riparte con **epoca nuova e versione 0**: i client collegati ad altre campagne non ricevono nulla, chi apre la nuova riceve uno `snapshot`.
+Nessun cambiamento a protocollo WebSocket e stato condiviso: sono risorse REST: l'esportazione è del **GM di quella campagna** (`requireCampaignGm`, 403 agli altri, 404 se la campagna non esiste), l'importazione e la libreria sono **solo admin** (403 al giocatore, verificato prima di leggere il corpo). Tipi in `packages/shared/src/campaignIo.ts` e `library.ts`; server in `packages/server/src/archive/` e `library/`. La nuova campagna importata riparte con **epoca nuova e versione 0**: i client collegati ad altre campagne non ricevono nulla, chi apre la nuova riceve uno `snapshot`.
 
 ### Formato dell'archivio (`formatVersion` 2)
 
@@ -398,7 +398,7 @@ Uno `.zip` con soli nomi fissi (mai usati come percorsi sul disco): `manifest.js
 
 | Richiesta | Note |
 |---|---|
-| `GET /campaigns/:id/export[?chat=true]` | zip in streaming (memoria costante, contropressione); controlli e limiti PRIMA del primo byte (`413` oltre `ARCHIVE_MAX_BYTES`/`ARCHIVE_MAX_UNPACKED_BYTES`); `404` campagna inesistente. Rate limit come gli upload. |
+| `GET /campaigns/:id/export[?chat=true]` | solo GM di questa campagna (403 agli altri, anche admin globali). Zip in streaming (memoria costante, contropressione); controlli e limiti PRIMA del primo byte (`413` oltre `ARCHIVE_MAX_BYTES`/`ARCHIVE_MAX_UNPACKED_BYTES`); `404` campagna inesistente. Rate limit come gli upload. |
 | `POST /campaigns/import?preview=true` | multipart (`file`, facoltativo `options`): valida TUTTO (stesse verifiche dell'importazione, riferimenti e invarianti compresi) e restituisce `ImportPreview` (nome, data, versione, conteggi, membri con nome e ruolo, byte, avvisi) senza scrivere nulla. |
 | `POST /campaigns/import` | multipart: `options` (JSON, prima del file: `name?`, `memberMap` ref → id utente giocatore o `null`, `includeChat`) e `file`. Crea una NUOVA campagna (mai sovrascrive), `201` con `ImportResult`. Un'importazione alla volta (le altre `429`). |
 
