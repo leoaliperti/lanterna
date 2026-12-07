@@ -1,4 +1,4 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 
 export default defineConfig({
@@ -9,5 +9,11 @@ export default defineConfig({
   },
   // table.css si legge con ?raw nel test di regressione della barra della nebbia (table/fogbar.css.test.ts):
   // senza `css.include` vitest svuota i file CSS importati.
-  test: { environment: "jsdom", globals: false, css: { include: [/table\.css/] } }
+  test: {
+    environment: "jsdom",
+    globals: false,
+    css: { include: [/table\.css/] },
+    // Le worktree dei sub-agent stanno in .claude/: non devono essere raccolte come test.
+    exclude: [...configDefaults.exclude, "**/.claude/**"],
+  }
 });
