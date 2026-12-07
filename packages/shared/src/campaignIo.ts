@@ -11,7 +11,7 @@ import type { CampaignSummary } from "./api.js";
  * L'archivio è un `.zip` di sola struttura: nessun percorso viene mai usato dal disco (solo nomi
  * fissi ammessi, vedi `ARCHIVE_JSON_FILES` e `assetEntryName`). Contiene `manifest.json` (versione del
  * formato, data, versione dell'app, elenco dei file con dimensione e SHA-256) e un documento JSON per
- * categoria, più le immagini in `assets/`.
+ * categoria, più le immagini in `assets/` e, se c'è, il PDF del modulo del GM (`form.pdf`).
  *
  * Privacy: gli utenti NON sono esportati. `members.json` ha solo nome e ruolo, con un riferimento
  * opaco (`m1`, `m2`, ...) che sostituisce ogni id utente nei documenti (proprietari dei token, schede,
@@ -21,7 +21,7 @@ import type { CampaignSummary } from "./api.js";
 
 export const ARCHIVE_FORMAT = "lanterna-campaign";
 /** Cresce quando il formato cambia in modo non compatibile. L'importazione rifiuta versioni più nuove. */
-export const ARCHIVE_FORMAT_VERSION = 2;
+export const ARCHIVE_FORMAT_VERSION = 3;
 
 /** File JSON ammessi nell'archivio (oltre a `assets/<uuid>.<ext>`). */
 export const ARCHIVE_JSON_FILES = [
@@ -34,6 +34,8 @@ export const ARCHIVE_JSON_FILES = [
   "walls.json",
   /** Dalla versione 2; facoltativo (gli archivi della versione 1 non lo hanno). */
   "props.json",
+  /** Dalla versione 3; facoltativo, sempre in coppia con `form.pdf`: modulo PDF del GM (nome, pagine, campi). */
+  "form.json",
   "combats.json",
   "groups.json",
   "sheets.json",
@@ -43,6 +45,9 @@ export const ARCHIVE_JSON_FILES = [
   "assets.json",
 ] as const;
 export type ArchiveJsonFile = (typeof ARCHIVE_JSON_FILES)[number];
+
+/** Voce binaria dell'archivio: il PDF del modulo del GM (dalla versione 3, facoltativa). Un solo PDF per campagna. */
+export const ARCHIVE_FORM_PDF = "form.pdf";
 
 export const ARCHIVE_ASSET_ENTRY = /^assets\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(png|jpg|webp)$/;
 
@@ -72,6 +77,8 @@ export const ArchiveCountsSchema = z.strictObject({
   walls: z.number().int().min(0),
   /** Dalla versione 2 (assente negli archivi vecchi). */
   props: z.number().int().min(0).optional(),
+  /** Dalla versione 3: 1 se l'archivio ha il modulo PDF del GM (assente negli archivi vecchi). */
+  form: z.number().int().min(0).max(1).optional(),
   fogs: z.number().int().min(0),
   combats: z.number().int().min(0),
   groups: z.number().int().min(0),
@@ -122,6 +129,14 @@ export const ArchiveAssetSchema = z.strictObject({
   bytes: z.number().int().min(1),
 });
 export type ArchiveAsset = z.infer<typeof ArchiveAssetSchema>;
+
+/** Modulo PDF del GM (`form.json`): i campi si validano con `FormTemplateSchema` all'importazione. Il PDF è `form.pdf`. */
+export const ArchiveFormSchema = z.strictObject({
+  name: z.string().min(1).max(120),
+  pages: z.number().int().min(1).max(20),
+  fields: z.array(z.unknown()).max(400),
+});
+export type ArchiveForm = z.infer<typeof ArchiveFormSchema>;
 
 /** Scheda: `doc` si valida con lo schema delle schede (`sheetDocSchema`) all'importazione. */
 export const ArchiveSheetSchema = z.strictObject({

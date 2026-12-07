@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { unzipSync, strFromU8 } from "fflate";
+import { PDFDocument } from "pdf-lib";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   blankDoc,
@@ -157,7 +158,7 @@ describe("esportazione", { timeout: 60_000 }, () => {
     expect(names.filter((n) => n.startsWith("assets/") && n !== "assets.json")).toHaveLength(2);
     const manifest = JSON.parse(strFromU8(files["manifest.json"]!)) as Record<string, unknown> & { counts: Record<string, number> };
     expect(manifest.format).toBe("lanterna-campaign");
-    expect(manifest.formatVersion).toBe(2);
+    expect(manifest.formatVersion).toBe(3);
     expect(manifest.includesChat).toBe(true);
     expect(typeof manifest.appVersion).toBe("string");
     expect(Number.isNaN(Date.parse(String(manifest.exportedAt)))).toBe(false);
@@ -601,5 +602,90 @@ describe("importazione: archivi malevoli", { timeout: 90_000 }, () => {
     const f = importForm(buildZip(emptyDocs()));
     const res = await ctx.app.inject({ method: "POST", url: "/campaigns/import", headers: { ...f.headers, cookie: t.gm.cookie, origin: "https://altro.example" }, payload: f.payload });
     expect(res.statusCode).toBe(403);
+  });
+  it("modulo PDF del GM: archivio vecchio senza form si importa; PDF non valido, incompleto o incoerente rifiutato", async () => {
+    const { t } = await setupEmpty();
+    const doc = await PDFDocument.create();
+    doc.addPage([300, 400]);
+    const goodPdf = Buffer.from(await doc.save());
+    const tpl = { name: "Scheda", pages: 1, fields: [{ id: "a", page: 0, x: 0.1, y: 0.1, w: 0.3, h: 0.04, source: "name" }] };
+    // Archivio della versione 2 (nessun form): si importa e la campagna non ha modulo.
+    const old = await importZip(t.gm.cookie, buildZip(emptyDocs(), { manifest: { formatVersion: 2 } }));
+    expect(old.statusCode, old.body).toBe(201);
+    const oldId = (old.json() as ImportResult).campaign.id;
+    expect((await rest<{ template: unknown; hasPdf: boolean }>(t.gm.cookie, "GET", `/campaigns/${oldId}/form`)).json()).toEqual({ template: null, hasPdf: false });
+    // Coppia valida.
+    const ok1 = await importZip(t.gm.cookie, buildZip({ ...emptyDocs(), "form.json": tpl, "form.pdf": goodPdf }));
+    expect(ok1.statusCode, ok1.body).toBe(201);
+    // Rifiuti: contenuto non PDF (magic), PDF illeggibile, solo uno dei due file, pagine incoerenti, campo con sorgente ignota, extra nel JSON.
+    await rejects({}, buildZip({ ...emptyDocs(), "form.json": tpl, "form.pdf": Buffer.from("<html>non sono un pdf</html>") }), 415, /PDF/);
+    await rejects({}, buildZip({ ...emptyDocs(), "form.json": tpl, "form.pdf": Buffer.from("%PDF-1.7\nspazzatura") }), 415, /leggibile/);
+    await rejects({}, buildZip({ ...emptyDocs(), "form.pdf": goodPdf }), 400, /insieme/);
+    await rejects({}, buildZip({ ...emptyDocs(), "form.json": tpl }), 400, /insieme/);
+    await rejects({}, buildZip({ ...emptyDocs(), "form.json": { ...tpl, pages: 2 }, "form.pdf": goodPdf }), 400, /pagine/);
+    await rejects({}, buildZip({ ...emptyDocs(), "form.json": { ...tpl, fields: [{ ...tpl.fields[0], source: "inventato" }] }, "form.pdf": goodPdf }), 400, /form\.json/);
+    await rejects({}, buildZip({ ...emptyDocs(), "form.json": { ...tpl, extra: 1 }, "form.pdf": goodPdf }), 400, /form\.json/);
+    // Manomesso: l'hash nel manifesto non coincide.
+    await rejects({}, buildZip({ ...emptyDocs(), "form.json": tpl, "form.pdf": goodPdf }, { unlisted: ["form.pdf"] }), 400, /manifesto/);
+    // Oltre il limite di byte realmente decompressi per il PDF (UPLOAD_MAX_BYTES).
+    await rejects({ UPLOAD_MAX_BYTES: "1024" }, buildZip({ ...emptyDocs(), "form.json": tpl, "form.pdf": Buffer.concat([goodPdf, Buffer.alloc(4096)]) }), 413);
+  });
+});
+
+describe("importazione: luci e modulo PDF del GM", { timeout: 60_000 }, () => {
+  it("round-trip: luce ambientale della scena e PDF con campi, senza id utente", async () => {
+    const { t, gm } = await richCampaign();
+    await ok(gm, { type: "fog.setLighting", sceneId: MAIN, lighting: "dark" });
+    const pdfDoc = await PDFDocument.create();
+    pdfDoc.addPage([300, 400]);
+    pdfDoc.addPage([300, 400]);
+    const pdf = Buffer.from(await pdfDoc.save());
+    const body = multipart(pdf, "scheda del GM.pdf", "application/pdf");
+    const up = await ctx.app.inject({ method: "POST", url: `/campaigns/${t.campaignId}/form/pdf`, headers: { origin: ORIGIN, cookie: t.gm.cookie, ...body.headers }, payload: body.payload });
+    expect(up.statusCode, up.body).toBe(201);
+    const fields = [{ id: "nome", page: 0, x: 0.1, y: 0.1, w: 0.3, h: 0.04, source: "name" }, { id: "n2", page: 1, x: 0.2, y: 0.2, w: 0.3, h: 0.04, source: "name" }];
+    const put = await ctx.app.inject({ method: "PUT", url: `/campaigns/${t.campaignId}/form`, headers: { origin: ORIGIN, cookie: t.gm.cookie }, payload: { name: "Scheda GM", fields } });
+    expect(put.statusCode, put.body).toBe(200);
+
+    const res = await exportZip(t.gm.cookie, t.campaignId);
+    expect(res.statusCode).toBe(200);
+    const files = unzipSync(new Uint8Array(res.rawPayload));
+    expect(Buffer.compare(Buffer.from(files["form.pdf"]!), pdf)).toBe(0);
+    expect(JSON.parse(strFromU8(files["form.json"]!))).toEqual({ name: "Scheda GM", pages: 2, fields });
+    const manifest = JSON.parse(strFromU8(files["manifest.json"]!)) as { formatVersion: number; counts: { form: number }; files: { path: string; bytes: number }[] };
+    expect(manifest.counts.form).toBe(1);
+    expect(manifest.files.find((f) => f.path === "form.pdf")!.bytes).toBe(pdf.length);
+    const jsonText = Object.entries(files).filter(([n]) => n.endsWith(".json")).map(([, d]) => strFromU8(d)).join("\n");
+    for (const id of [t.gm.id, t.p1.id, t.p2.id]) expect(jsonText).not.toContain(id);
+
+    const imp = await importZip(t.gm.cookie, res.rawPayload, { name: "Con modulo", memberMap: { m2: t.p1.id } });
+    expect(imp.statusCode, imp.body).toBe(201);
+    const newId = (imp.json() as ImportResult).campaign.id;
+    // Luci: la scena importata ha la stessa luce ambientale.
+    const fog = ctx.app.realtime.stateOf(newId)!.state.fogs!;
+    expect(fog.map((f) => f.lighting)).toEqual(ctx.app.realtime.stateOf(t.campaignId)!.state.fogs!.map((f) => f.lighting));
+    expect(fog[0]!.lighting).toBe("dark");
+    // PDF e campi: stessi byte e stessi campi, file con nome nuovo, leggibile dal GM della nuova campagna.
+    const tpl = await rest<{ template: { name: string; pages: number; fields: unknown[] }; hasPdf: boolean }>(t.gm.cookie, "GET", `/campaigns/${newId}/form`);
+    expect(tpl.json()).toEqual({ template: { name: "Scheda GM", pages: 2, fields }, hasPdf: true });
+    const got = await rest(t.gm.cookie, "GET", `/campaigns/${newId}/form/pdf`);
+    expect(got.status).toBe(200);
+    expect(Buffer.compare(got.raw.rawPayload, pdf)).toBe(0);
+    const pdfFiles = readdirSync(`${ctx.config.uploadDir}/forms`).filter((n) => n.endsWith(".pdf"));
+    expect(pdfFiles).toHaveLength(2);
+    // Anteprima: conta il modulo ma non scrive nulla.
+    const pv = (await importZip(t.gm.cookie, res.rawPayload, undefined, true)).json() as ImportPreview;
+    expect(pv.counts.form).toBe(1);
+    expect(readdirSync(`${ctx.config.uploadDir}/forms`).filter((n) => n.endsWith(".pdf"))).toHaveLength(2);
+    // Il modulo importato è indipendente: eliminarlo non tocca l'originale.
+    expect((await ctx.app.inject({ method: "DELETE", url: `/campaigns/${newId}/form`, headers: { origin: ORIGIN, cookie: t.gm.cookie } })).statusCode).toBe(204);
+    expect((await rest(t.gm.cookie, "GET", `/campaigns/${t.campaignId}/form/pdf`)).status).toBe(200);
+  });
+
+  it("senza modulo l'archivio non ha form.json né form.pdf", async () => {
+    const { t } = await richCampaign();
+    const files = unzipSync(new Uint8Array((await exportZip(t.gm.cookie, t.campaignId)).rawPayload));
+    expect(Object.keys(files)).not.toContain("form.json");
+    expect(Object.keys(files)).not.toContain("form.pdf");
   });
 });

@@ -8,12 +8,15 @@ import { Zip, ZipDeflate } from "fflate";
 import {
   ARCHIVE_FORMAT,
   ARCHIVE_FORMAT_VERSION,
+  ARCHIVE_FORM_PDF,
   ARCHIVE_LIMITS,
+  FormTemplateSchema,
   PROTOCOL_VERSION,
   assetEntryName,
   parseSheetDoc,
   type ArchiveAsset,
   type ArchiveContent,
+  type ArchiveForm,
   type ArchiveCounts,
   type ArchiveLibraryItem,
   type ArchiveMember,
@@ -26,7 +29,7 @@ import { loadCampaign, loadMembers } from "../campaigns/store.js";
 import { loadAll } from "../chat/store.js";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db/client.js";
-import { asset as assetTable, characterSheet, content as contentTable } from "../db/schema.js";
+import { asset as assetTable, characterSheet, content as contentTable, formTemplate } from "../db/schema.js";
 import { itemsOfCampaign } from "../library/store.js";
 import { parseAssetUrl } from "../media/assetUrl.js";
 import { APP_VERSION } from "../version.js";
@@ -158,6 +161,27 @@ export async function planExport(db: Db, config: AppConfig, campaignId: string, 
     tags: i.tags,
   }));
 
+  // --- Modulo PDF del GM (un solo PDF per campagna, in UPLOAD_DIR/forms) -----------------------------------
+  // Il file è un binario dello zip (come le immagini); i campi stanno in form.json. Nessun id utente.
+  let form: ArchiveForm | null = null;
+  let formPdfPath: string | null = null;
+  let formPdfBytes = 0;
+  const formRow = await db.query.formTemplate.findFirst({ where: eq(formTemplate.campaignId, campaignId) });
+  if (formRow) {
+    const formsRoot = resolve(config.uploadDir, "forms");
+    const path = resolve(formsRoot, formRow.pdfFile);
+    const size = path.startsWith(formsRoot + sep) ? await stat(path).then((s) => (s.isFile() ? s.size : -1), () => -1) : -1;
+    const parsed = FormTemplateSchema.safeParse({ version: 1, name: formRow.name, pages: formRow.pages, fields: JSON.parse(formRow.fields) });
+    if (size < 0) warnings.push("PDF del modulo del GM mancante sul disco: non esportato.");
+    else if (size > config.upload.maxBytes) warnings.push("PDF del modulo del GM oltre il limite di UPLOAD_MAX_BYTES: non esportato.");
+    else if (!parsed.success) warnings.push("Modulo del GM non valido: non esportato.");
+    else {
+      form = { name: parsed.data.name, pages: parsed.data.pages, fields: parsed.data.fields };
+      formPdfPath = path;
+      formPdfBytes = size;
+    }
+  }
+
   // --- Chat (facoltativa) ----------------------------------------------------------------------------------
   let chat: ChatLogEntry[] = [];
   if (options.includeChat) {
@@ -208,6 +232,7 @@ export async function planExport(db: Db, config: AppConfig, campaignId: string, 
     tokens: tokens.length,
     walls: state.walls?.length ?? 0,
     props: state.props?.length ?? 0,
+    form: form ? 1 : 0,
     fogs: fogs.length,
     combats: state.combats?.length ?? 0,
     groups: state.groups?.length ?? 0,
@@ -225,6 +250,7 @@ export async function planExport(db: Db, config: AppConfig, campaignId: string, 
     json("fog.json", fogs),
     json("walls.json", state.walls ?? []),
     json("props.json", state.props ?? []),
+    ...(form ? [json("form.json", form)] : []),
     json("combats.json", state.combats ?? []),
     json("groups.json", state.groups ?? []),
     json("sheets.json", sheets),
@@ -236,7 +262,7 @@ export async function planExport(db: Db, config: AppConfig, campaignId: string, 
 
   // Limite di dimensione, controllato prima di iniziare.
   const jsonBytes = docs.reduce((n, d) => n + d.data.length, 0);
-  const assetBytes = assets.reduce((n, a) => n + a.meta.bytes, 0);
+  const assetBytes = assets.reduce((n, a) => n + a.meta.bytes, 0) + formPdfBytes;
   for (const d of docs) {
     if (d.data.length > config.archive.maxJsonBytes) {
       throw new ArchiveError(413, `Il documento "${d.name}" supera il limite di ${Math.round(config.archive.maxJsonBytes / 1048576)} MiB.`);
@@ -245,7 +271,7 @@ export async function planExport(db: Db, config: AppConfig, campaignId: string, 
   if (jsonBytes + assetBytes > config.archive.maxBytes || jsonBytes + assetBytes > config.archive.maxUnpackedBytes) {
     throw new ArchiveError(413, "La campagna è troppo grande per essere esportata (vedi ARCHIVE_MAX_BYTES).");
   }
-  if (docs.length + assets.length + 1 > config.archive.maxEntries) {
+  if (docs.length + assets.length + (formPdfPath ? 1 : 0) + 1 > config.archive.maxEntries) {
     throw new ArchiveError(413, "Troppi file da esportare (vedi ARCHIVE_MAX_ENTRIES).");
   }
 
@@ -289,6 +315,24 @@ export async function planExport(db: Db, config: AppConfig, campaignId: string, 
       }
       f.push(new Uint8Array(0), true);
       files.push({ path: name, bytes, sha256: hash.digest("hex") });
+      yield* flush();
+    }
+
+    if (formPdfPath) {
+      // Come le immagini: già compresso, livello 0, SHA-256 calcolato mentre si legge.
+      const f = new ZipDeflate(ARCHIVE_FORM_PDF, { level: 0 });
+      zip.add(f);
+      const hash = createHash("sha256");
+      let bytes = 0;
+      for await (const part of createReadStream(formPdfPath, { highWaterMark: CHUNK })) {
+        const buf = part as Buffer;
+        hash.update(buf);
+        bytes += buf.length;
+        f.push(buf, false);
+        yield* flush();
+      }
+      f.push(new Uint8Array(0), true);
+      files.push({ path: ARCHIVE_FORM_PDF, bytes, sha256: hash.digest("hex") });
       yield* flush();
     }
 
