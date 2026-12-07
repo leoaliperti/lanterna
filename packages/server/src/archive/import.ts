@@ -2,15 +2,19 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { inArray } from "drizzle-orm";
+import { PDFDocument } from "pdf-lib";
 import { z } from "zod";
 import {
   ARCHIVE_ASSET_ENTRY,
   ARCHIVE_FORMAT_VERSION,
+  ARCHIVE_FORM_PDF,
   ARCHIVE_JSON_FILES,
   ARCHIVE_LIMITS,
   ArchiveAssetSchema,
   ArchiveCampaignSchema,
   ArchiveChatEntrySchema,
+  ArchiveFormSchema,
+  FormTemplateSchema,
   ArchiveContentSchema,
   ArchiveLibraryItemSchema,
   ArchiveMemberSchema,
@@ -21,6 +25,7 @@ import {
   GroupSchema,
   ImportOptionsSchema,
   LIMITS,
+  LightLayerSchema,
   ManifestSchema,
   PropSchema,
   PROTOCOL_VERSION,
@@ -53,7 +58,9 @@ import {
   combat as combatTable,
   content as contentTable,
   fog as fogTable,
+  formTemplate,
   libraryItem,
+  lightLayer as lightTable,
   prop as propTable,
   scene as sceneTable,
   token as tokenTable,
@@ -76,6 +83,17 @@ interface StagedImage {
   bytes: number;
 }
 
+/** PDF del modulo del GM verificato, parcheggiato su disco. */
+interface StagedForm {
+  name: string;
+  pages: number;
+  fields: z.infer<typeof FormTemplateSchema>["fields"];
+  path: string;
+  bytes: number;
+}
+
+const PDF_MAGIC = Buffer.from("%PDF-");
+
 /** Contenuto di un archivio validato, ancora con gli id originali. */
 export interface StagedArchive {
   manifest: Manifest;
@@ -85,7 +103,11 @@ export interface StagedArchive {
   tokens: z.infer<typeof TokenSchema>[];
   fogs: z.infer<typeof FogSchema>[];
   walls: z.infer<typeof WallSchema>[];
+  /** Dalla versione 4; vuoto negli archivi vecchi. */
+  lights: z.infer<typeof LightLayerSchema>[];
   props: z.infer<typeof PropSchema>[];
+  /** Dalla versione 3; `null` negli archivi vecchi o senza modulo. */
+  form: StagedForm | null;
   combats: z.infer<typeof CombatSchema>[];
   groups: z.infer<typeof GroupSchema>[];
   sheets: { kind: "pc" | "npc" | "monster"; ownerRef: string | null; tokenId: string | null; doc: SheetDoc }[];
@@ -97,7 +119,7 @@ export interface StagedArchive {
 }
 
 const JSON_NAMES = new Set<string>(ARCHIVE_JSON_FILES);
-const REQUIRED = ARCHIVE_JSON_FILES.filter((n) => n !== "chat.json" && n !== "props.json" && n !== "manifest.json");
+const REQUIRED = ARCHIVE_JSON_FILES.filter((n) => n !== "chat.json" && n !== "props.json" && n !== "form.json" && n !== "lights.json" && n !== "manifest.json");
 
 function issuesOf(file: string, error: z.ZodError): ArchiveError {
   const details = error.issues.slice(0, 5).map((i) => `${file}: ${i.path.join(".") || "(radice)"}: ${i.message}`);
@@ -130,12 +152,14 @@ export async function stageArchive(zipPath: string, stagingDir: string, config: 
   const images = new Map<string, StagedImage & { sha256: string }>();
   let unpacked = 0;
   let counter = 0;
+  let formPdfData: Buffer | null = null;
 
   await readZipFile(zipPath, {
     maxEntries: config.archive.maxEntries,
     maxTotalBytes: config.archive.maxUnpackedBytes,
     admit(name) {
       if (JSON_NAMES.has(name)) return config.archive.maxJsonBytes;
+      if (name === ARCHIVE_FORM_PDF) return config.upload.maxBytes;
       if (ARCHIVE_ASSET_ENTRY.test(name)) return config.upload.maxBytes;
       throw new ArchiveError(400, `Archivio non valido: voce non ammessa "${safeName(name)}".`);
     },
@@ -143,6 +167,14 @@ export async function stageArchive(zipPath: string, stagingDir: string, config: 
       unpacked += data.length;
       if (JSON_NAMES.has(name)) {
         docs.set(name, data);
+        return;
+      }
+      if (name === ARCHIVE_FORM_PDF) {
+        // Il tipo si decide sui byte (come l'upload), mai sul nome.
+        if (data.length < PDF_MAGIC.length || !data.subarray(0, PDF_MAGIC.length).equals(PDF_MAGIC)) {
+          throw new ArchiveError(415, `${ARCHIVE_FORM_PDF} non è un PDF valido.`);
+        }
+        formPdfData = Buffer.from(data);
         return;
       }
       const m = ARCHIVE_ASSET_ENTRY.exec(name)!;
@@ -157,6 +189,8 @@ export async function stageArchive(zipPath: string, stagingDir: string, config: 
       return writeFile(path, data, { flag: "wx", mode: 0o600 });
     },
   });
+
+  const formPdf = formPdfData as Buffer | null;
 
   // --- Manifesto e integrità ------------------------------------------------------------------------
   const manifestRaw = docs.get("manifest.json");
@@ -175,6 +209,7 @@ export async function stageArchive(zipPath: string, stagingDir: string, config: 
     if (name !== "manifest.json") present.set(name, { bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") });
   }
   for (const [name, im] of images) present.set(name, { bytes: im.bytes, sha256: im.sha256 });
+  if (formPdf) present.set(ARCHIVE_FORM_PDF, { bytes: formPdf.length, sha256: createHash("sha256").update(formPdf).digest("hex") });
   for (const [name, p] of present) {
     const f = listed.get(name);
     if (!f) throw new ArchiveError(400, `Archivio non valido: "${safeName(name)}" non è elencato nel manifesto.`);
@@ -199,6 +234,25 @@ export async function stageArchive(zipPath: string, stagingDir: string, config: 
   const walls = parseWith("walls.json", z.array(WallSchema).max(LIMITS.maxWalls), get("walls.json"));
   // Archivi della versione 1: nessun props.json.
   const props = docs.has("props.json") ? parseWith("props.json", z.array(PropSchema).max(LIMITS.maxProps), get("props.json")) : [];
+  const lights = docs.has("lights.json") ? parseWith("lights.json", z.array(LightLayerSchema).max(LIMITS.maxScenes), get("lights.json")) : [];
+  // Modulo del GM (versione 3): form.json e form.pdf vanno sempre in coppia.
+  if (docs.has("form.json") !== (formPdf !== null)) throw new ArchiveError(400, "Archivio non valido: form.json e form.pdf vanno insieme.");
+  let form: StagedForm | null = null;
+  if (formPdf) {
+    const raw = parseWith("form.json", ArchiveFormSchema, get("form.json"));
+    const tpl = FormTemplateSchema.safeParse({ version: 1, ...raw });
+    if (!tpl.success) throw issuesOf("form.json", tpl.error);
+    let pages: number;
+    try {
+      pages = (await PDFDocument.load(formPdf, { updateMetadata: false })).getPageCount();
+    } catch {
+      throw new ArchiveError(415, `${ARCHIVE_FORM_PDF} non è un PDF leggibile (forse protetto da password).`);
+    }
+    if (pages !== tpl.data.pages) throw new ArchiveError(400, "form.json non corrisponde alle pagine del PDF.");
+    const path = join(stagingDir, "form.pdf");
+    await writeFile(path, formPdf, { flag: "wx", mode: 0o600 });
+    form = { name: tpl.data.name, pages, fields: tpl.data.fields, path, bytes: formPdf.length };
+  }
   const combats = parseWith("combats.json", z.array(CombatSchema).max(LIMITS.maxScenes), get("combats.json"));
   const groups = parseWith("groups.json", z.array(GroupSchema).max(LIMITS.maxGroups), get("groups.json"));
   const library = parseWith("library.json", z.array(ArchiveLibraryItemSchema).max(2000), get("library.json"));
@@ -245,7 +299,7 @@ export async function stageArchive(zipPath: string, stagingDir: string, config: 
   }
   if (staged.length !== images.size) throw new ArchiveError(400, "Archivio non valido: immagini non elencate in assets.json.");
 
-  return { manifest, campaign, members, scenes, tokens, fogs, walls, props, combats, groups, sheets, content, library, chat, images: staged, unpackedBytes: unpacked };
+  return { manifest, campaign, members, scenes, tokens, fogs, walls, lights, props, form, combats, groups, sheets, content, library, chat, images: staged, unpackedBytes: unpacked };
 }
 
 export function countsOf(a: StagedArchive): ArchiveCounts {
@@ -255,6 +309,8 @@ export function countsOf(a: StagedArchive): ArchiveCounts {
     tokens: a.tokens.length,
     walls: a.walls.length,
     props: a.props.length,
+    form: a.form ? 1 : 0,
+    lights: a.lights.length,
     fogs: a.fogs.length,
     combats: a.combats.length,
     groups: a.groups.length,
@@ -425,6 +481,8 @@ export async function commitImport(
   });
   const walls = a.walls.map((w) => ({ ...w, id: need(wallIds, w.id, "muro"), sceneId: need(sceneIds, w.sceneId, "muro") }));
   // Un oggetto la cui immagine non è nell'archivio sarebbe vuoto: si scarta (remapUrl avvisa).
+  const lights = a.lights.map((l) => ({ ...l, sceneId: need(sceneIds, l.sceneId, "luce") }));
+  if (new Set(lights.map((l) => l.sceneId)).size !== lights.length) throw new ArchiveError(400, "lights.json: due livelli di luce per la stessa scena.");
   const props = a.props.flatMap((p) => {
     const imageUrl = remapUrl(p.imageUrl);
     if (imageUrl === null) return [];
@@ -447,6 +505,7 @@ export async function commitImport(
     tokens,
     fogs,
     walls,
+    lights,
     props,
     combats,
     groups,
@@ -507,6 +566,7 @@ export async function commitImport(
   // Anteprima: tutta la validazione e le rimappature sono fatte, ma non si scrive nulla.
   if (dryRun) return { campaign: { id: campaignId, name, createdAt: now.toISOString() }, counts, warnings };
 
+  const formPdfFile = `${randomUUID()}.pdf`;
   const root = resolve(config.uploadDir);
   await mkdir(root, { recursive: true });
   const moved: string[] = [];
@@ -515,6 +575,13 @@ export async function commitImport(
       const n = assetIds.get(img.meta.id)!;
       const dest = join(root, `${n.id}.${n.ext}`);
       await rename(img.path, dest);
+      moved.push(dest);
+    }
+    if (a.form) {
+      const formsDir = join(root, "forms");
+      await mkdir(formsDir, { recursive: true });
+      const dest = join(formsDir, formPdfFile);
+      await rename(a.form.path, dest);
       moved.push(dest);
     }
     await db.transaction(async (tx) => {
@@ -545,10 +612,23 @@ export async function commitImport(
           uploadedBy: importer.id,
         });
       }
+      if (a.form) {
+        await tx.insert(formTemplate).values({
+          campaignId,
+          name: a.form.name,
+          pages: a.form.pages,
+          fields: JSON.stringify(a.form.fields),
+          pdfFile: formPdfFile,
+          pdfBytes: a.form.bytes,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
       await chunked(state.scenes.map((s, i) => ({ campaignId, id: s.id, sort: i + 1, data: JSON.stringify(s) })), 200, (r) => tx.insert(sceneTable).values(r));
       await chunked(state.tokens.map((t, i) => ({ campaignId, id: t.id, sceneId: t.sceneId, sort: i + 1, data: JSON.stringify(t) })), 200, (r) => tx.insert(tokenTable).values(r));
       await chunked((state.fogs ?? []).map((f) => ({ campaignId, sceneId: f.sceneId, data: JSON.stringify(f) })), 100, (r) => tx.insert(fogTable).values(r));
       await chunked((state.walls ?? []).map((w, i) => ({ campaignId, id: w.id, sceneId: w.sceneId, sort: i + 1, data: JSON.stringify(w) })), 200, (r) => tx.insert(wallTable).values(r));
+      await chunked((state.lights ?? []).map((l) => ({ campaignId, sceneId: l.sceneId, data: JSON.stringify(l) })), 100, (r) => tx.insert(lightTable).values(r));
       await chunked((state.props ?? []).map((p, i) => ({ campaignId, id: p.id, sceneId: p.sceneId, sort: i + 1, data: JSON.stringify(p) })), 200, (r) => tx.insert(propTable).values(r));
       await chunked((state.combats ?? []).map((c) => ({ campaignId, sceneId: c.sceneId, data: JSON.stringify(c) })), 100, (r) => tx.insert(combatTable).values(r));
       await chunked((state.groups ?? []).map((g, i) => ({ campaignId, id: g.id, sort: i + 1, data: JSON.stringify(g) })), 100, (r) => tx.insert(tokenGroup).values(r));
