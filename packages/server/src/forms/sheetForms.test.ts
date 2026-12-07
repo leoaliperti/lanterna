@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import { blankDoc, type SheetRecord } from "@lanterna/shared";
-import { createTable, type Table } from "../test/campaign.js";
+import { addMemberAs, createCampaignAs, createTable, setRoleAs, type Table } from "../test/campaign.js";
 import { ORIGIN, createTestApp, loginAs, type TestContext } from "../test/helpers.js";
 import { multipart } from "../test/images.js";
 import { sheetPdfPath } from "./sheetRoutes.js";
@@ -74,6 +74,33 @@ describe("PDF di una scheda: permessi", () => {
     expect((await call(t.p1.cookie, "DELETE", s.id)).statusCode).toBe(403);
     expect((await upload(t.gm.cookie, s.id, await pdf())).statusCode).toBe(201);
     expect((await call(t.p1.cookie, "DELETE", s.id)).statusCode).toBe(403);
+  });
+
+  it("admin globale che non è GM della campagna: 403 su carica/calibra/elimina, 404 in lettura", async () => {
+    const s = await sheet(t.gm.cookie, "pc", t.p1.id);
+    const admin = await loginAs(ctx.app, "admin");
+    expect((await upload(admin.cookie, s.id, await pdf())).statusCode).toBe(403);
+    expect((await call(admin.cookie, "PUT", s.id, "", { name: "x", fields: [] })).statusCode).toBe(403);
+    expect((await call(admin.cookie, "DELETE", s.id)).statusCode).toBe(403);
+    expect((await call(admin.cookie, "GET", s.id)).statusCode).toBe(404);
+  });
+
+  it("un GM della campagna che non è admin globale carica, calibra ed elimina il PDF", async () => {
+    await setRoleAs(ctx, t.gm.cookie, t.campaignId, t.p1.id, "admin");
+    const s = await sheet(t.gm.cookie, "pc", t.p2.id);
+    expect((await upload(t.p1.cookie, s.id, await pdf(["str.score"]))).statusCode).toBe(201);
+    const save = await call(t.p1.cookie, "PUT", s.id, "", { name: "Aria", fields: [] });
+    expect(save.statusCode).toBe(200);
+    expect((await call(t.p1.cookie, "DELETE", s.id)).statusCode).toBe(204);
+  });
+
+  it("il GM di un'altra campagna non gestisce il PDF di questa: 403", async () => {
+    const other = await createCampaignAs(ctx, t.gm.cookie, "Altra campagna");
+    await addMemberAs(ctx, t.gm.cookie, other, t.p2.id);
+    await setRoleAs(ctx, t.gm.cookie, other, t.p2.id, "admin");
+    const s = await sheet(t.gm.cookie, "pc", t.p1.id);
+    expect((await upload(t.p2.cookie, s.id, await pdf())).statusCode).toBe(403);
+    expect((await call(t.p2.cookie, "DELETE", s.id)).statusCode).toBe(403);
   });
 
   it("il giocatore proprietario legge il modulo e il PDF; gli altri ricevono 404", async () => {

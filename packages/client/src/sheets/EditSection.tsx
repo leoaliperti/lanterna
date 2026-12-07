@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link2, Plus, Trash2 } from "lucide-react";
-import { ABILITIES, SKILLS, SKILL_ABILITY, isPhysicalDamage, skillProficiency, type Ability, type ClassEntry, type DamageEntry, type Skill, type TokenView } from "@lanterna/shared";
+import { ABILITIES, LIMITS, SKILLS, SKILL_ABILITY, isPhysicalDamage, skillProficiency, type Ability, type ClassEntry, type DamageEntry, type Skill, type TokenView } from "@lanterna/shared";
 import { Alert, Banner, Button, IconButton, Picker, TextField, Toggle } from "../ui";
 import { NumInput, type SectionProps } from "./fields";
 import { ABILITY_LABEL, ABILITY_SHORT, CASTER_LABEL, DAMAGE_LABEL, DAMAGE_OPTIONS, SIZE_LABEL, SKILL_LABEL, patchSheet } from "./sheetLogic";
@@ -160,6 +160,7 @@ export function EditSection(props: EditSectionProps) {
         </h3>
         <div className="s-grid2">
           <NumInput label="Velocità base (ft)" value={s.baseSpeed} min={0} max={500} onValueChange={(n) => change((d) => patchSheet(d, { baseSpeed: n }))} />
+          <NumInput label="Scurovisione (ft)" value={s.senses.darkvision} min={0} max={LIMITS.visionMaxRange} onValueChange={(n) => change((d) => patchSheet(d, { senses: { darkvision: n } }))} />
           <NumInput label="Bonus alla CA" value={s.acBonus} min={-20} max={30} onValueChange={(n) => change((d) => patchSheet(d, { acBonus: n }))} />
           <NumInput label="Bonus all'iniziativa" value={s.initiativeBonus} min={-20} max={30} onValueChange={(n) => change((d) => patchSheet(d, { initiativeBonus: n }))} />
           <NumInput label="Bonus PF per livello" value={s.hpBonusPerLevel} min={-50} max={9999} onValueChange={(n) => change((d) => patchSheet(d, { hpBonusPerLevel: n }))} />
