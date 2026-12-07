@@ -128,6 +128,18 @@
 .a-fogbar__sub { display: grid; gap: var(--space-2); padding: 0 var(--space-1) var(--space-2); }
 .a-fogbar__help { margin: 0; max-width: 22rem; }
 .a-fogbar__wall { flex-wrap: wrap; overflow: visible; }
+/* La barra non deve coprire la mappa: il puntatore passa al canvas (selezione a rettangolo, pennelli della nebbia che
+   partono sotto la barra), tranne sui suoi controlli. Con la nebbia attiva la barra e' piu' larga e copriva l'area. */
+.a-fogbar,
+.a-fogbar__row,
+.a-fogbar__sub,
+.a-fogbar__help { pointer-events: none; }
+.a-fogbar button,
+.a-fogbar input,
+.a-fogbar label,
+.a-fogbar select,
+.a-fogbar textarea,
+.a-fogbar a { pointer-events: auto; }
 
 /* Chip piu' piccole, per i destinatari */
 .a-chips { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: var(--space-1); }

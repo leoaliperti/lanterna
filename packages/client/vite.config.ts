@@ -7,5 +7,7 @@ export default defineConfig({
     // `ws: true`: inoltra anche il WebSocket (/api/ws -> /ws) oltre alle richieste REST e agli /assets.
     proxy: { "/api": { target: "http://127.0.0.1:3000", ws: true, rewrite: (p) => p.replace(/^\/api/, "") } }
   },
-  test: { environment: "jsdom", globals: false }
+  // table.css si legge con ?raw nel test di regressione della barra della nebbia (table/fogbar.css.test.ts):
+  // senza `css.include` vitest svuota i file CSS importati.
+  test: { environment: "jsdom", globals: false, css: { include: [/table\.css/] } }
 });
