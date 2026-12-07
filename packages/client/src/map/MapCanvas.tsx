@@ -1,7 +1,9 @@
 import { type ReactNode, type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, Circle, MapPin, Maximize, Minus, Plus, Ruler, Slash, Triangle } from "lucide-react";
+import type { LightLevel } from "@lanterna/shared";
+import { ArrowUpRight, Circle, MapPin, Maximize, Minus, Plus, Ruler, Slash, Triangle, Sparkles } from "lucide-react";
 import { Banner, IconButton, Material, SegmentedControl, type SegmentOption } from "../ui";
 import "./MapCanvas.css";
+import type { AreaPlacement } from "./controller";
 import { screenToMap } from "./geometry";
 import { MapController, type Tool, type ToolState } from "./controller";
 import type { WallMode } from "./drawTools";
@@ -24,6 +26,7 @@ export interface MapCanvasHandle {
   setTool(tool: Tool): void;
   setFogBrush(brush: FogBrush): void;
   setFogMode(mode: FogMode): void;
+  setLightLevel(level: LightLevel): void;
   setWallMode(mode: WallMode): void;
   /** Chiude il poligono della nebbia in costruzione. */
   closePolygon(): void;
@@ -31,6 +34,8 @@ export interface MapCanvasHandle {
   setSelection(ids: readonly string[]): void;
   /** Toglie la misura in costruzione senza segnalare un annullamento (e' stata consegnata dal padre). */
   clearMeasure(): void;
+  /** Piazza un'area d'incantesimo (`null` la toglie). Il clic sinistro la lancia (`onAreaConfirm`). */
+  setAreaPlacement(placement: AreaPlacement | null): void;
 }
 
 export interface MapCanvasProps extends MapScene, MapHandlers {
@@ -44,6 +49,8 @@ export interface MapCanvasProps extends MapScene, MapHandlers {
   measureAudience?: { value: string; options: Array<SegmentOption<string>>; onChange: (value: string) => void };
   /** Lo strumento attivo, il pennello o il modo sono cambiati (anche da tastiera). */
   onToolStateChange?: (state: ToolState) => void;
+  /** Apre la scelta di un'area d'incantesimo (dal pulsante negli strumenti di misura). */
+  onSpellArea?: () => void;
 }
 
 type Status = "loading" | "ready" | "unavailable";
@@ -64,10 +71,10 @@ const MEASURE_KEYS: Record<MeasureTool, string> = { ruler: "R", circle: "O", con
  */
 export function MapCanvas({
   ref, className, label = "Mappa di gioco", defaultViewport,
-  background, grid, scale, tokens, role, movableTokenIds, rulerMode, fog, walls, wallsVisible, sight, ephemerals, pulses, objects,
-  onShape, onShapeCancel, onContextMenu, onKey, measureAudience,
-  onMoveToken, onResizeToken, onRotateToken, onSelectionChange, onViewportChange,
-  onFogShape, onWallAdd, onWallUpdate, onWallRemove, onWallSelect, onToolStateChange
+  background, grid, scale, tokens, role, movableTokenIds, rulerMode, fog, walls, wallsVisible, sight, ephemerals, pulses, objects, propsEditable,
+  onShape, onShapeCancel, onContextMenu, onKey, measureAudience, onAreaPlace, onAreaConfirm, onAreaCancel, onSpellArea,
+  onMoveToken, onMoveStart, onMoveEnd, onNudge, onMoveConfirm, onPropUpdate, onResizeToken, onRotateToken, onSelectionChange, onViewportChange,
+  onFogShape, onTerrainShape, onLightShape, onWallAdd, onWallUpdate, onWallRemove, onWallSelect, onToolStateChange
 }: MapCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -85,8 +92,8 @@ export function MapCanvas({
   const [measuresOpen, setMeasuresOpen] = useState(false);
 
   const scene = useMemo<MapScene>(
-    () => ({ background, grid, scale, tokens, role, movableTokenIds, rulerMode, fog, walls, wallsVisible, sight, ephemerals, pulses, objects, hoverTokenId }),
-    [background, grid, scale, tokens, role, movableTokenIds, rulerMode, fog, walls, wallsVisible, sight, ephemerals, pulses, objects, hoverTokenId]
+    () => ({ background, grid, scale, tokens, role, movableTokenIds, rulerMode, fog, walls, wallsVisible, sight, ephemerals, pulses, objects, propsEditable, hoverTokenId }),
+    [background, grid, scale, tokens, role, movableTokenIds, rulerMode, fog, walls, wallsVisible, sight, ephemerals, pulses, objects, propsEditable, hoverTokenId]
   );
   const toolStateRef = useRef(onToolStateChange);
   toolStateRef.current = onToolStateChange;
@@ -96,7 +103,7 @@ export function MapCanvas({
   // Le callback piu' recenti, senza ricreare nulla.
   useEffect(() => {
     controller.handlers = {
-      onShape, onShapeCancel, onKey,
+      onShape, onShapeCancel, onKey, onAreaPlace, onAreaConfirm, onAreaCancel,
       // Il menu si apre in coordinate della finestra: il controller conosce solo quelle del canvas.
       onContextMenu: onContextMenu
         ? (x, y, tokenId) => {
@@ -104,7 +111,7 @@ export function MapCanvas({
             onContextMenu(x + (r?.left ?? 0), y + (r?.top ?? 0), tokenId);
           }
         : undefined,
-      onMoveToken, onResizeToken, onRotateToken, onSelectionChange, onFogShape, onWallAdd, onWallUpdate, onWallRemove, onWallSelect,
+      onMoveToken, onMoveStart, onMoveEnd, onNudge, onMoveConfirm, onPropUpdate, onResizeToken, onRotateToken, onSelectionChange, onFogShape, onTerrainShape, onLightShape, onWallAdd, onWallUpdate, onWallRemove, onWallSelect,
       onHoverToken: setHoverTokenId,
       onViewportChange: (vp) => {
         setZoom(Math.round(vp.scale * 100));
@@ -121,9 +128,11 @@ export function MapCanvas({
       setTool: (t) => controller.setTool(t),
       setFogBrush: (b) => controller.setFogBrush(b),
       setFogMode: (m) => controller.setFogMode(m),
+      setLightLevel: (l) => controller.setLightLevel(l),
       setWallMode: (m) => controller.setWallMode(m),
       setSelection: (ids) => controller.setSelection(ids),
       clearMeasure: () => controller.clearMeasurements(),
+      setAreaPlacement: (p) => controller.setAreaPlacement(p),
       closePolygon: () => {
         controller.draw.closePolygon();
         controller.onToolState(controller.toolState);
@@ -263,6 +272,9 @@ export function MapCanvas({
                     onClick={() => controller.setTool(tool === m ? "select" : m)}
                   />
                 ))}
+                {onSpellArea ? (
+                  <IconButton label="Area d'incantesimo: piazzala sulla mappa" icon={<Sparkles size={20} />} onClick={onSpellArea} />
+                ) : null}
               </div>
               {measureAudience ? (
                 <SegmentedControl aria-label="Chi vede la misura" value={measureAudience.value} onValueChange={measureAudience.onChange} options={measureAudience.options} />

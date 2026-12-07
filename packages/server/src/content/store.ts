@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { campaign, campaignMember, content } from "../db/schema.js";
+import { gmCampaignIdsOf } from "../campaigns/store.js";
 import { GM_ONLY_KINDS, type ContentKind, type ParsedContent } from "./schema.js";
 
 export interface ContentSummary {
@@ -74,6 +75,14 @@ export async function importContent(db: Db, parsed: ParsedContent): Promise<Impo
 export interface Viewer {
   userId: string;
   isAdmin: boolean;
+  /** Campagne di cui è GM: il GM vede ogni tipo dei documenti globali e di quelle campagne. */
+  gmCampaignIds: string[];
+}
+
+/** Chi legge, con le campagne in cui è GM (una sola query). */
+export async function viewerFor(db: Db, userId: string, isAdmin: boolean): Promise<Viewer> {
+  const gmCampaignIds = isAdmin ? [] : await gmCampaignIdsOf(db, userId);
+  return { userId, isAdmin, gmCampaignIds };
 }
 
 /** Tipi che il giocatore può leggere: quelli configurati, tolti sempre i riservati al GM. */
@@ -83,20 +92,24 @@ export function playerKinds(configured: readonly string[]): ContentKind[] {
   );
 }
 
-/** Condizione SQL di visibilità: l'admin vede tutto; il giocatore solo tipi consentiti e campagne di cui è membro. */
+/**
+ * Condizione SQL di visibilità: l'admin vede tutto. Il giocatore vede i tipi consentiti dei documenti globali e
+ * delle campagne di cui è membro. Il GM (di almeno una campagna) vede anche i tipi riservati (mostri, note) dei
+ * documenti globali e ogni tipo dei documenti delle campagne di cui è GM, senza altro.
+ */
 function visibility(viewer: Viewer, kinds: ContentKind[]): SQL | undefined {
   if (viewer.isAdmin) return undefined;
-  if (kinds.length === 0) return sql`0`;
-  return and(
-    inArray(content.kind, kinds),
-    or(
-      isNull(content.campaignId),
-      inArray(
-        content.campaignId,
-        sql`(SELECT ${campaignMember.campaignId} FROM ${campaignMember} WHERE ${campaignMember.userId} = ${viewer.userId})`,
-      ),
-    ),
-  );
+  const options: SQL[] = [];
+  if (kinds.length > 0) {
+    const member = sql`(SELECT ${campaignMember.campaignId} FROM ${campaignMember} WHERE ${campaignMember.userId} = ${viewer.userId})`;
+    options.push(and(inArray(content.kind, kinds), or(isNull(content.campaignId), inArray(content.campaignId, member)))!);
+  }
+  if (viewer.gmCampaignIds.length > 0) {
+    options.push(isNull(content.campaignId)!);
+    options.push(inArray(content.campaignId, viewer.gmCampaignIds));
+  }
+  if (options.length === 0) return sql`0`;
+  return or(...options);
 }
 
 function escapeLike(s: string): string {

@@ -1,5 +1,7 @@
+import { arrowShape, extendPath, pathUnits, snapToCellNode } from "./measure";
 import { describe, expect, it } from "vitest";
 import { CONE_ANGLE_DEG, ShapeSchema, coneContains, shapeCells } from "@lanterna/shared";
+import { difficultMovement, difficultNote } from "./measure";
 import { cellRects, directionDeg, ephemeralAlpha, measureLabel, measureShape, outlinePolygon } from "./measure";
 
 const scale = { unitsPerCell: 5, unitLabel: "piedi" };
@@ -64,5 +66,56 @@ describe("misure e segnalazioni", () => {
     expect(ephemeralAlpha(350, 700, true)).toBe(1);
     expect(ephemeralAlpha(0, 700, true)).toBe(0);
     expect(ephemeralAlpha(-5, 700, false)).toBe(0);
+  });
+});
+
+describe("misure agganciate alla griglia", () => {
+  const origin = { x: 0, y: 0 };
+  it("il punto di misura cade sul centro o su un angolo di cella, mai sul punto medio di un lato", () => {
+    expect(snapToCellNode({ x: 52, y: 49 }, 50, origin)).toEqual({ x: 50, y: 50 }); // vicino a un angolo
+    expect(snapToCellNode({ x: 30, y: 22 }, 50, origin)).toEqual({ x: 25, y: 25 }); // vicino al centro
+    // Anche un punto sul lato (fra due celle) va su un nodo: un angolo o un centro.
+    for (const p of [{ x: 50, y: 25 }, { x: 25, y: 50 }, { x: 49, y: 26 }, { x: 100, y: 77 }]) {
+      const n = snapToCellNode(p, 50, origin);
+      const onCorner = n.x % 50 === 0 && n.y % 50 === 0;
+      const onCenter = n.x % 50 === 25 && n.y % 50 === 25;
+      expect(onCorner || onCenter).toBe(true);
+    }
+  });
+  it("la freccia segue le celle: il percorso avanza di cella in cella, anche in diagonale", () => {
+    let path = [{ x: 25, y: 25 }];
+    path = extendPath(path, { x: 125, y: 125 }, 50); // tre diagonali
+    expect(path).toEqual([{ x: 25, y: 25 }, { x: 75, y: 75 }, { x: 125, y: 125 }]);
+    expect(pathUnits(path, 50, 5)).toBe(15); // due diagonali = 2 x 1,5 celle, 5 piedi a cella
+  });
+  it("il costo del percorso: passo di lato 1 cella, diagonale 1,5", () => {
+    const side = [{ x: 25, y: 25 }, { x: 75, y: 25 }, { x: 125, y: 25 }];
+    expect(pathUnits(side, 50, 5)).toBe(10);
+    const diag = [{ x: 25, y: 25 }, { x: 75, y: 75 }];
+    expect(pathUnits(diag, 50, 5)).toBe(7.5);
+  });
+  it("una freccia senza passi non ha forma", () => {
+    expect(arrowShape([{ x: 25, y: 25 }])).toBeNull();
+  });
+});
+
+describe("righello e terreno difficile (M11)", () => {
+  const origin = { x: 0, y: 0 };
+  it("un passo in una cella difficile costa 2: il righello lo dice", () => {
+    // Da (35,35) a (245,35): quattro celle in riga, la seconda (1,0) è difficile.
+    const m = difficultMovement({ x: 35, y: 35 }, { x: 245, y: 35 }, 70, origin, [1, 0]);
+    expect(m).toEqual({ steps: 3, cost: 4 });
+    expect(difficultNote(m.steps, m.cost)).toBe(" · costo 4 (terreno difficile)");
+  });
+
+  it("senza terreno difficile sul percorso non c'è nota", () => {
+    const m = difficultMovement({ x: 35, y: 35 }, { x: 245, y: 35 }, 70, origin, [9, 9]);
+    expect(m.cost).toBe(m.steps);
+    expect(difficultNote(m.steps, m.cost)).toBe("");
+  });
+
+  it("il passo diagonale conta come uno, anche quando la cella è difficile", () => {
+    const m = difficultMovement({ x: 35, y: 35 }, { x: 175, y: 175 }, 70, origin, [1, 1]);
+    expect(m).toEqual({ steps: 2, cost: 3 });
   });
 });

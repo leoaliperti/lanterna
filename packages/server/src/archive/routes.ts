@@ -6,6 +6,7 @@ import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { requireRole } from "../auth/session.js";
 import type { AppConfig } from "../config.js";
+import { requireCampaignGm } from "../campaigns/guards.js";
 import type { Hub } from "../realtime/hub.js";
 import { planExport } from "./export.js";
 import { commitImport, previewOf, stageArchive } from "./import.js";
@@ -21,7 +22,8 @@ function fail(reply: FastifyReply, e: ArchiveError) {
 }
 
 /**
- * Esportazione e importazione di campagne (M10), SOLO admin (`requireRole`, prima di leggere il corpo).
+ * Esportazione e importazione di campagne (M10). L'importazione crea una campagna nuova: SOLO admin
+ * (`requireRole`, prima di leggere il corpo). L'esportazione è del GM di QUELLA campagna (`requireCampaignGm`).
  *
  * - `GET /campaigns/:id/export[?chat=1]`: zip in streaming (vedi `export.ts` per il contenuto e per cosa
  *   non c'è mai: niente email, password, sessioni, segreti).
@@ -43,7 +45,7 @@ export async function archiveRoutes(app: FastifyInstance, config: AppConfig, hub
   app.get<{ Params: { id: string }; Querystring: { chat?: boolean } }>(
     "/campaigns/:id/export",
     {
-      onRequest: onlyAdmin,
+      onRequest: requireCampaignGm(db),
       config: limit,
       schema: {
         params: { type: "object", required: ["id"], properties: { id } },

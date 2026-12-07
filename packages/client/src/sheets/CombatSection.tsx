@@ -6,6 +6,10 @@ import {
   addCondition,
   damageSheet,
   deathSaveSheet,
+  isPhysicalDamage,
+  resolveAttack,
+  type DamageType,
+  type ResolvedAttack,
   decideInstantDeathSheet,
   resetDeathSheet,
   engineSheet,
@@ -22,23 +26,31 @@ import {
   type SheetAttack
 } from "@lanterna/shared";
 import { Alert, Badge, Button, IconButton, List, ListRow, Picker, ProgressView, Stepper, TextField, Toggle } from "../ui";
+import { DAMAGE_OPTIONS, damageLabelOf } from "./sheetLogic";
 import { CONDITION_LABELS } from "../table/conditions";
 import { NumInput, bonusLabel, type SectionProps } from "./fields";
+import { useSheets } from "./SheetsProvider";
 import { ABILITY_LABEL, applySheetOp, firstDie, matchesQuery, modeNote, naturalD20, newId, rollTargetFor, signed } from "./sheetLogic";
 
 /** Combattimento: CA, iniziativa, PF, dadi vita, tiri contro la morte, condizioni, attacchi e riposi. */
 export function CombatSection(props: SectionProps) {
   const { doc, derived, roller, change, query } = props;
+  // Condizioni ed esaurimento li decide il GM: al giocatore si mostrano, non si cambiano.
+  const { isGm } = useSheets();
   const engine = engineSheet(doc);
   const hp = hpStateOf(engine.sheet, engine.content);
   const [amount, setAmount] = useState(1);
+  const [damageType, setDamageType] = useState<DamageType | "">("");
+  const [damageMagical, setDamageMagical] = useState(false);
   const [rest, setRest] = useState<"short" | "long" | null>(null);
   const initiativeNote = modeNote(derived.initiative);
   const down = hp.current === 0 && !hp.dead;
   const show = (...t: string[]) => matchesQuery(query, ...t);
 
   const conditions = CONDITIONS.filter((c): c is ActiveCondition => c !== "exhaustion").filter((c) => show(CONDITION_LABELS[c], "condizioni"));
-  const attacks = doc.extras.attacks.filter((a) => show(a.name, a.damageType, "attacco"));
+  const attacks = doc.extras.attacks
+    .map((a) => resolveAttack(doc, a))
+    .filter((a) => show(a.name, damageLabelOf(a.damageType, a.magical), "attacco"));
 
   return (
     <div className="s-stack">
@@ -80,8 +92,22 @@ export function CombatSection(props: SectionProps) {
         <div className="s-row">
           <NumInput label="Quantità" value={amount} onValueChange={setAmount} min={0} max={9999} className="s-row__grow" />
         </div>
+        <Picker
+          showLabel
+          label="Tipo di danno"
+          value={damageType || "__none__"}
+          onValueChange={(v) => setDamageType(v === "__none__" ? "" : (v as DamageType))}
+          options={[{ value: "__none__", label: "Nessuno" }, ...DAMAGE_OPTIONS.map((o) => ({ value: o.value as string, label: o.label }))]}
+        />
+        {damageType && isPhysicalDamage(damageType) ? (
+          <Toggle label="Danno magico" checked={damageMagical} onCheckedChange={setDamageMagical} />
+        ) : null}
         <div className="s-actions">
-          <Button variant="destructive" size="sm" onClick={() => change((d) => applySheetOp(d, (s, c) => damageSheet(s, c, amount)))}>
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={() => change((d) => applySheetOp(d, (s, c) => damageSheet(s, c, amount, { damage: damageType ? { type: damageType, magical: damageMagical } : undefined })))}
+          >
             Danno
           </Button>
           <Button variant="tinted" size="sm" onClick={() => change((d) => applySheetOp(d, (s, c) => healSheet(s, c, amount)))}>
@@ -186,13 +212,13 @@ export function CombatSection(props: SectionProps) {
         {show("Esaurimento") ? (
           <div className="s-row">
             <span className="s-row__grow">Esaurimento: livello {doc.sheet.exhaustion}</span>
-            <Stepper
+            {isGm ? <Stepper
               label="Esaurimento"
               value={doc.sheet.exhaustion}
               min={0}
               max={MAX_EXHAUSTION}
               onValueChange={(n) => change((d) => applySheetOp(d, (s) => setExhaustion(s, n)))}
-            />
+            /> : null}
           </div>
         ) : null}
         <div className="s-chips" role="group" aria-label="Condizioni attive">
@@ -204,6 +230,7 @@ export function CombatSection(props: SectionProps) {
                 type="button"
                 className="s-chip"
                 aria-pressed={on}
+                disabled={!isGm}
                 onClick={() => change((d) => applySheetOp(d, (s) => (on ? removeCondition(s, c) : addCondition(s, c))))}
               >
                 {CONDITION_LABELS[c]}
@@ -239,21 +266,34 @@ export function CombatSection(props: SectionProps) {
   );
 }
 
-function AttacksBlock({ doc, roller, change, attacks }: SectionProps & { attacks: SheetAttack[] }) {
+function AttacksBlock({ doc, roller, change, attacks }: SectionProps & { attacks: ResolvedAttack[] }) {
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [ability, setAbility] = useState<SheetAttack["ability"]>("str");
   const [proficient, setProficient] = useState(true);
   const [bonus, setBonus] = useState(0);
   const [damage, setDamage] = useState("");
+  const [damageType, setDamageType] = useState<DamageType | "">("");
+  const [magical, setMagical] = useState(false);
 
   const add = () => {
     if (!name.trim()) return;
-    const attack: SheetAttack = { id: newId(), name: name.trim(), ability, proficient, bonus, damage: damage.trim(), damageType: "" };
+    const attack: SheetAttack = {
+      id: newId(),
+      name: name.trim(),
+      ability,
+      proficient,
+      bonus,
+      damage: damage.trim(),
+      damageType,
+      magical
+    };
     change((d) => ({ ...d, extras: { ...d.extras, attacks: [...d.extras.attacks, attack] } }));
     setName("");
     setDamage("");
     setBonus(0);
+    setDamageType("");
+    setMagical(false);
     setAdding(false);
   };
 
@@ -271,7 +311,7 @@ function AttacksBlock({ doc, roller, change, attacks }: SectionProps & { attacks
               <ListRow
                 key={a.id}
                 title={a.name}
-                subtitle={`${ABILITY_LABEL[a.ability]}${a.damage ? ` · ${a.damage}` : ""}${a.damageType ? ` ${a.damageType}` : ""}`}
+                subtitle={[ABILITY_LABEL[a.ability], a.damage, damageLabelOf(a.damageType, a.magical), a.fromWeapon ? "dall'arma" : null].filter(Boolean).join(" · ")}
                 trailing={
                   <span className="s-row">
                     <Button
@@ -291,7 +331,7 @@ function AttacksBlock({ doc, roller, change, attacks }: SectionProps & { attacks
                         variant="gray"
                         onClick={(e) => {
                           e.stopPropagation();
-                          void roller.rollFormula(a.damage, `Danno: ${a.name}`);
+                          void roller.rollFormula(a.damage, `Danno: ${a.name}${a.damageType ? ` (${damageLabelOf(a.damageType, a.magical)})` : ""}`);
                         }}
                         aria-label={`Danno di ${a.name}, ${a.damage}`}
                       >
@@ -331,6 +371,14 @@ function AttacksBlock({ doc, roller, change, attacks }: SectionProps & { attacks
           <Toggle label="Competente" checked={proficient} onCheckedChange={setProficient} />
           <NumInput label="Bonus extra" value={bonus} onValueChange={setBonus} min={-20} max={40} />
           <TextField label="Formula di danno (es. 1d8+3)" value={damage} onChange={(e) => setDamage(e.target.value)} maxLength={100} />
+          <Picker
+            showLabel
+            label="Tipo di danno"
+            value={damageType || "__none__"}
+            onValueChange={(v) => setDamageType(v === "__none__" ? "" : (v as DamageType))}
+            options={[{ value: "__none__", label: "Nessuno" }, ...DAMAGE_OPTIONS.map((o) => ({ value: o.value as string, label: o.label }))]}
+          />
+          {damageType && isPhysicalDamage(damageType) ? <Toggle label="Magico" checked={magical} onCheckedChange={setMagical} /> : null}
           <div className="s-actions">
             <Button type="submit" size="sm">
               Aggiungi

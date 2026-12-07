@@ -11,6 +11,7 @@ import { session as sessionTable } from "../db/schema.js";
 import { isAllowedOrigin } from "../security.js";
 import { CLOSE, type Hub, type Peer } from "./hub.js";
 import { TokenBucket } from "./rate.js";
+import { isGmSomewhere } from "../campaigns/store.js";
 
 /** Percorso del WebSocket (in sviluppo il client passa dal proxy Vite: `/api/ws`). */
 export const WS_PATH = "/ws";
@@ -92,9 +93,9 @@ export function attachRealtime(
     }
     const auth = await getSessionFromUpgradeRequest(app.auth, req).catch(() => null);
     if (!auth) return rejectUpgrade(socket, 401, "Non autenticato");
-    // Solo un GM (admin) guarda "come" un altro utente; se stessi è sempre ammesso. Il controllo vero,
-    // per campagna, si ripete all'`hello` (GM di QUELLA campagna, destinatario membro).
-    if (options.viewAs && options.viewAs !== auth.user.id && auth.user.role !== "admin") {
+    // Solo un GM (di almeno una campagna) guarda "come" un altro utente; se stessi è sempre ammesso. Il controllo
+    // vero, per campagna, si ripete all'`hello` (GM di QUELLA campagna, destinatario membro).
+    if (options.viewAs && options.viewAs !== auth.user.id && !(await isGmSomewhere(app.database.db, auth.user.id))) {
       return rejectUpgrade(socket, 403, "Vista non consentita");
     }
     if (hub.connectionsOf(auth.user.id) >= MAX_CONNECTIONS_PER_USER) {
@@ -220,6 +221,9 @@ export function attachRealtime(
         return;
       case "initiative.roll":
         void hub.initiativeRoll(peer, msg);
+        return;
+      case "area.cast":
+        void hub.areaCast(peer, msg);
         return;
       case "ephemeral.show":
         hub.ephemeralShow(peer, msg);

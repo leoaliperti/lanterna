@@ -112,15 +112,15 @@ describe("client reale contro server reale", () => {
     const gmSocket = gm.sockets[0]!;
     gmSocket.terminate();
     await until(() => gm.client.getState().status !== "connected", "il GM risulta disconnesso");
-    await must(p1.client.sendCommand({ type: "token.update", tokenId: "eroe", patch: { conditions: [{ id: "prone", name: "Prono" }] } }));
+    await must(p1.client.sendCommand({ type: "token.move", tokenId: "eroe", x: 245, y: 175, snap: false }));
     await until(() => gm.client.getState().status === "connected", "riconnessione del GM");
     expect(gm.sockets.length).toBeGreaterThan(1);
-    await until(() => gmView().tokens[0]!.conditions.length === 1, "il GM recupera la modifica persa");
+    await until(() => gmView().tokens[0]!.x === 245, "il GM recupera lo spostamento perso");
     expect(gmView().version).toBe(pView().version);
 
-    // Annulla: il giocatore annulla la propria ultima azione (condizioni), il GM vede il ritorno.
+    // Annulla: il giocatore annulla la propria ultima azione (lo spostamento), il GM vede il ritorno.
     await must(p1.client.undo());
-    await until(() => gmView().tokens[0]!.conditions.length === 0, "annullamento visibile al GM");
+    await until(() => gmView().tokens[0]!.x === 315, "annullamento visibile al GM");
     // Un secondo annulla riporta indietro lo spostamento. Poi la cronologia del giocatore e' vuota:
     // le azioni del GM (creazione di scena e token) non sono sue e il server non le annulla.
     await must(p1.client.undo());

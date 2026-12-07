@@ -1,8 +1,13 @@
 import {
   CONDITIONS,
+  DAMAGE_TYPES,
+  EMPTY_DAMAGE_RESPONSE,
   LIMITS,
+  SPELL_SCHOOLS,
   engineSheet,
   rollFor,
+  type DamageResponse,
+  type DamageType,
   type Ability,
   type CharacterSheet,
   type Proficiency,
@@ -13,6 +18,7 @@ import {
   type SheetDoc,
   type SheetSummary,
   type Skill,
+  type TokenVision,
   type TokenView
 } from "@lanterna/shared";
 import { CONDITION_LABELS } from "../table/conditions";
@@ -55,14 +61,60 @@ export const PROFICIENCY_LABEL: Record<Proficiency, string> = {
   none: "Nessuna",
   half: "Competenza",
   proficient: "Competenza",
-  expertise: "Competenza"
+  expertise: "Esperto"
 };
 
-/** Abilità: solo sì o no (le regole non hanno gradi intermedi). */
-export const SKILL_PROFICIENCY_OPTIONS: ReadonlyArray<{ value: Proficiency; label: string }> = [
-  { value: "none", label: "Nessuna" },
-  { value: "proficient", label: "Competenza" }
-];
+/** Tipi di danno (regole 5e 2024), in italiano. */
+export const DAMAGE_LABEL: Record<DamageType, string> = {
+  acid: "Acido",
+  bludgeoning: "Contundente",
+  cold: "Freddo",
+  fire: "Fuoco",
+  force: "Forza",
+  lightning: "Fulmine",
+  necrotic: "Necrotico",
+  piercing: "Perforante",
+  poison: "Veleno",
+  psychic: "Psichico",
+  radiant: "Radiante",
+  slashing: "Tagliente",
+  thunder: "Tuonante"
+};
+
+export const DAMAGE_OPTIONS: ReadonlyArray<{ value: DamageType; label: string }> = DAMAGE_TYPES.map((t) => ({ value: t, label: DAMAGE_LABEL[t] }));
+
+/** Testo del danno di un attacco o di un colpo: "Fuoco", "Contundente magico"... */
+export function damageLabelOf(type: DamageType | "", magical: boolean): string {
+  if (!type) return "";
+  const physical = type === "bludgeoning" || type === "piercing" || type === "slashing";
+  return physical ? `${DAMAGE_LABEL[type]} ${magical ? "magico" : "non magico"}` : DAMAGE_LABEL[type];
+}
+
+export const SCHOOL_LABEL: Record<(typeof SPELL_SCHOOLS)[number], string> = {
+  abjuration: "Abiurazione",
+  conjuration: "Evocazione",
+  divination: "Divinazione",
+  enchantment: "Ammaliamento",
+  evocation: "Invocazione",
+  illusion: "Illusione",
+  necromancy: "Necromanzia",
+  transmutation: "Trasmutazione"
+};
+
+export const AREA_LABEL = {
+  none: "Nessuna",
+  cone: "Cono",
+  cube: "Cubo",
+  cylinder: "Cilindro",
+  emanation: "Emanazione",
+  line: "Linea",
+  sphere: "Sfera",
+  wall: "Muro"
+} as const;
+
+export const RESOLUTION_LABEL = { none: "Nessuna", attack: "Tiro per colpire", save: "Tiro salvezza" } as const;
+export const WEAPON_CATEGORY_LABEL = { simple: "Semplice", martial: "Marziale" } as const;
+export const WEAPON_KIND_LABEL = { melee: "Da mischia", ranged: "A distanza" } as const;
 
 export const SIZE_LABEL = {
   tiny: "Minuscola",
@@ -169,44 +221,68 @@ export interface TokenSyncUpdate {
   patch: {
     health: { current: number; max: number; temp: number };
     conditions: Array<{ id: string; name: string }>;
+    /** Velocità in piedi, dalla scheda: il limite di movimento in combattimento. */
+    speed: number;
+    /** Resistenze, immunità e vulnerabilità: il server le usa quando il GM applica danno al token. */
+    damageResponse?: DamageResponse;
+    /** Scurovisione della scheda sulla vista del token (il resto della vista resta com'è). */
+    vision?: TokenVision;
   };
 }
 
 const ENGINE_CONDITIONS = new Set<string>(CONDITIONS);
 
-function signatureOf(s: SheetSummary): string {
-  return JSON.stringify([s.hp, s.conditions]);
+/**
+ * Regola: la scheda è la fonte di verità per PF e condizioni. La barra e le condizioni del token collegato si
+ * riallineano alla scheda (il GM copia i valori dal client). Le condizioni del token che non sono del motore 5e restano.
+ */
+/**
+ * Barra e condizioni dei token collegati a una scheda: la scheda è la fonte, quindi la vita del token si
+ * riallinea sempre alla scheda (anche se il GM l'ha cambiata a mano sul token). Scrive solo ciò che è diverso.
+ */
+/**
+ * Vista del token con la scurovisione della scheda: cambia solo `darkvision` (raggio, luci e illimitatezza restano).
+ * Senza vista sul token si crea una vista (a vista illimitata, senza luce) solo se la scheda ha scurovisione.
+ * `null` = nulla da scrivere.
+ */
+export function visionFromSheet(vision: TokenVision | null | undefined, darkvision: number): TokenVision | null {
+  if (!vision) return darkvision > 0 ? { range: null, darkvision, bright: 0, dim: 0 } : null;
+  return vision.darkvision === darkvision ? vision : { ...vision, darkvision };
 }
 
-/**
- * Regola: la scheda è la fonte di verità per PF e condizioni. Quando i PF o le condizioni di una scheda
- * collegata a un token CAMBIANO (rispetto all'ultima volta che il GM li ha visti), il client del GM li copia sul token.
- * La prima osservazione fissa solo il riferimento: non sovrascrive la barra del token. Se il token non ha ancora
- * una barra della vita, la riceve subito. Le condizioni del token che non sono del motore 5e restano.
- */
-export function planTokenSync(
-  previous: ReadonlyMap<string, string>,
-  sheets: readonly SheetSummary[],
-  tokens: readonly TokenView[]
-): { updates: TokenSyncUpdate[]; next: Map<string, string> } {
-  const next = new Map<string, string>();
+export function planTokenSync(sheets: readonly SheetSummary[], tokens: readonly TokenView[]): TokenSyncUpdate[] {
   const updates: TokenSyncUpdate[] = [];
   for (const s of sheets) {
-    const sig = signatureOf(s);
-    next.set(s.id, sig);
     if (!s.tokenId) continue;
     const token = tokens.find((t) => t.id === s.tokenId);
     if (!token) continue;
-    const seen = previous.get(s.id);
-    const changed = seen !== undefined && seen !== sig;
-    if (!changed && token.health) continue;
     const cap = LIMITS.hpMax;
     const max = Math.min(cap, s.hp.max);
     const health = { current: Math.min(max, s.hp.current), max, temp: Math.min(cap, s.hp.temp) };
     const keep = token.conditions.filter((c) => !ENGINE_CONDITIONS.has(c.id));
     const fromSheet = s.conditions.map((id) => ({ id, name: CONDITION_LABELS[id as keyof typeof CONDITION_LABELS] ?? id }));
-    const conditions = [...keep, ...fromSheet].slice(0, LIMITS.maxConditions);
-    updates.push({ tokenId: token.id, patch: { health, conditions } });
+    // Tre fallimenti ai tiri contro la morte: il personaggio è morto, anche sul token.
+    const dead = s.dead ? [{ id: "dead", name: "Morto" }] : [];
+    const conditions = [...keep, ...fromSheet, ...dead.filter((d) => !fromSheet.some((f) => f.id === d.id))].slice(0, LIMITS.maxConditions);
+    const sameHealth =
+      token.health !== null && token.health.current === health.current && token.health.max === health.max && token.health.temp === health.temp;
+    const speed = s.speed;
+    const sameSpeed = token.speed === speed;
+    const sameConditions = token.conditions.length === conditions.length && token.conditions.every((c, i) => c.id === conditions[i]?.id && c.name === conditions[i]?.name);
+    const sameDamage = JSON.stringify(token.damageResponse ?? EMPTY_DAMAGE_RESPONSE) === JSON.stringify(s.damageResponse);
+    const vision = visionFromSheet(token.vision, s.darkvision);
+    const sameVision = vision === null || vision === token.vision;
+    if (sameHealth && sameConditions && sameSpeed && sameDamage && sameVision) continue;
+    updates.push({
+      tokenId: token.id,
+      patch: {
+        health,
+        conditions,
+        speed,
+        ...(sameDamage ? {} : { damageResponse: s.damageResponse }),
+        ...(sameVision || !vision ? {} : { vision }),
+      },
+    });
   }
-  return { updates, next };
+  return updates;
 }

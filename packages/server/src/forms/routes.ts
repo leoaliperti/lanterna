@@ -12,7 +12,8 @@ import {
   SaveFormTemplateSchema,
   type FormTemplateResponse,
 } from "@lanterna/shared";
-import { requireRole, requireSession } from "../auth/session.js";
+import { requireSession } from "../auth/session.js";
+import { requireCampaignGm } from "../campaigns/guards.js";
 import type { AppConfig } from "../config.js";
 import { formTemplate } from "../db/schema.js";
 import { campaignExists } from "../campaigns/store.js";
@@ -29,7 +30,7 @@ function fail(reply: FastifyReply, status: number, error: string) {
 /**
  * Modulo sopra il PDF del GM, sotto `/campaigns/:id/form`.
  *
- * - Il PDF lo carica solo il GM (admin): il file resta in `UPLOAD_DIR/forms`, con nome UUID, mai nel
+ * - Il PDF lo carica solo il GM della campagna (per campagna, non l'admin globale): il file resta in `UPLOAD_DIR/forms`, con nome UUID, mai nel
  *   repo e mai in una cartella pubblica. Il controllo è sui byte (`%PDF-`) e su `pdf-lib`: un PDF
  *   cifrato o non leggibile viene rifiutato.
  * - Il template (campi) lo salva solo il GM; le pagine le fissa il PDF caricato.
@@ -39,7 +40,7 @@ function fail(reply: FastifyReply, status: number, error: string) {
 export async function formRoutes(app: FastifyInstance, config: AppConfig) {
   const formsDir = join(resolve(config.uploadDir), "forms");
   await mkdir(formsDir, { recursive: true });
-  const onlyGm = requireRole("admin");
+  const onlyGm = requireCampaignGm(app.database.db);
 
   const campaignParams = {
     type: "object",
@@ -47,9 +48,8 @@ export async function formRoutes(app: FastifyInstance, config: AppConfig) {
     properties: { id: { type: "string", minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9_-]+$" } },
   } as const;
 
-  /** Admin (GM) o membro della campagna: chi può leggere il modulo. */
-  async function canRead(campaignId: string, userId: string, role: "admin" | "player"): Promise<boolean> {
-    if (role === "admin") return true;
+  /** Membro della campagna (GM o giocatore): chi può leggere il modulo. */
+  async function canRead(campaignId: string, userId: string): Promise<boolean> {
     return isMember(app.database.db, campaignId, userId);
   }
 
@@ -64,7 +64,7 @@ export async function formRoutes(app: FastifyInstance, config: AppConfig) {
       const campaignId = request.params.id;
       const user = request.session!.user;
       if (!(await campaignExists(app.database.db, campaignId))) return fail(reply, 404, "Non trovato");
-      if (!(await canRead(campaignId, user.id, user.role))) return fail(reply, 404, "Non trovato");
+      if (!(await canRead(campaignId, user.id))) return fail(reply, 404, "Non trovato");
       const row = await currentRow(campaignId);
       if (!row) return reply.send(FormTemplateResponseSchema.parse({ template: null, hasPdf: false }));
       const parsed = FormTemplateSchema.safeParse({ version: 1, name: row.name, pages: row.pages, fields: JSON.parse(row.fields) });
@@ -83,7 +83,7 @@ export async function formRoutes(app: FastifyInstance, config: AppConfig) {
     async (request, reply) => {
       const campaignId = request.params.id;
       const user = request.session!.user;
-      if (!(await canRead(campaignId, user.id, user.role))) return fail(reply, 404, "Non trovato");
+      if (!(await canRead(campaignId, user.id))) return fail(reply, 404, "Non trovato");
       const row = await currentRow(campaignId);
       if (!row) return fail(reply, 404, "Non trovato");
       const path = resolve(formsDir, row.pdfFile);

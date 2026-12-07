@@ -11,7 +11,7 @@ export interface UxPermissions {
   canCreateTokens: boolean;
   canSeeGmNotes: boolean;
   canMoveToken(token: TokenView): boolean;
-  /** Apre l'editor: il GM per intero, il proprietario solo per le condizioni. */
+  /** Apre l'editor: il GM per intero, il proprietario per vedere il proprio token (non cambia nulla). */
   canOpenEditor(token: TokenView): boolean;
   /** Campi dell'editor che l'utente puo' modificare. */
   canEditFields(token: TokenView): { all: boolean; conditions: boolean };
@@ -29,7 +29,8 @@ export function permissionsFor(view: CampaignView): UxPermissions {
     canSeeGmNotes: isGm,
     canMoveToken: (t) => isGm || owns(t),
     canOpenEditor: (t) => isGm || owns(t),
-    canEditFields: (t) => ({ all: isGm, conditions: isGm || owns(t) }),
+    // Le condizioni sono del GM (anche sul proprio token): il server rifiuta il resto.
+    canEditFields: () => ({ all: isGm, conditions: isGm }),
     canUndoRedo: true
   };
 }

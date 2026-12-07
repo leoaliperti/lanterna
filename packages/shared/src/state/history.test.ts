@@ -138,7 +138,7 @@ describe("annulla/ripeti", () => {
     w = run(w, { type: "token.move", tokenId: "tok-p2", x: 455, y: 525 }, P2);
     w = doUndo(w, P1);
     w = doUndo(w, P2);
-    w = run(w, { type: "token.update", tokenId: "tok-p1", patch: { conditions: [] } }, P1);
+    w = run(w, { type: "token.move", tokenId: "tok-p1", x: 525, y: 455 }, P1);
     expect(errCode(redo(w.state, w.history, P1))).toBe("NOT_FOUND");
     w = doRedo(w, P2);
     expect(pos(w, "tok-p2")).toEqual({ x: 455, y: 525 });

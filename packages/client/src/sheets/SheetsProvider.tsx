@@ -55,7 +55,8 @@ export interface SheetsProviderProps {
  * e, per il GM, la sincronizzazione dei PF e delle condizioni dalla scheda al token collegato (vedi `planTokenSync`).
  */
 export function SheetsProvider({ campaignId, user, children, syncTokens = true }: SheetsProviderProps) {
-  const isGm = user.role === "admin";
+  // GM = ruolo nella campagna (dal server), non l'account admin: una campagna può avere più GM.
+  const isGm = useRealtimeState().view?.viewer.role === "admin";
   const [sheets, setSheets] = useState<SheetSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -149,12 +150,9 @@ export function SheetsProvider({ campaignId, user, children, syncTokens = true }
   // ---- Scheda -> token (solo GM) ----
   const { view } = useRealtimeState();
   const { run } = useCommands();
-  const seen = useRef<Map<string, string>>(new Map());
   useEffect(() => {
     if (!isGm || !view || !syncTokens) return;
-    const { updates, next } = planTokenSync(seen.current, sheets, view.tokens);
-    seen.current = next;
-    for (const u of updates) void run({ type: "token.update", tokenId: u.tokenId, patch: u.patch });
+    for (const u of planTokenSync(sheets, view.tokens)) void run({ type: "token.update", tokenId: u.tokenId, patch: u.patch });
   }, [isGm, view, sheets, run, syncTokens]);
 
   const value = useMemo<SheetsContextValue>(

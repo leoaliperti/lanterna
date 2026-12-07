@@ -15,10 +15,13 @@ import { campaignMember, libraryItem } from "../db/schema.js";
 
 type Row = typeof libraryItem.$inferSelect;
 
-/** Chi legge: l'admin vede tutto, il giocatore solo i tipi consentiti delle campagne di cui è membro. */
+/**
+ * Chi legge. `full`: vede ogni tipo e le statistiche (l'admin, o il GM della campagna richiesta); altrimenti è
+ * un giocatore e vede solo i tipi consentiti delle campagne di cui è membro, senza statistiche.
+ */
 export interface Viewer {
   userId: string;
-  isAdmin: boolean;
+  full: boolean;
 }
 
 function readContent(row: Row): LibraryContent {
@@ -79,7 +82,7 @@ export async function listLibrary(
   query: ListQuery,
 ): Promise<{ items: LibraryItem[]; total: number }> {
   const conditions: (SQL | undefined)[] = [];
-  if (!viewer.isAdmin) conditions.push(playerVisibility(viewer, playerKinds));
+  if (!viewer.full) conditions.push(playerVisibility(viewer, playerKinds));
   conditions.push(
     query.campaignId
       ? or(isNull(libraryItem.campaignId), eq(libraryItem.campaignId, query.campaignId))
@@ -122,7 +125,7 @@ export async function countInScope(db: Db, campaignId: string | null): Promise<n
 }
 
 function contentOf(input: LibraryContent): LibraryContent {
-  return { size: input.size, imageUrl: input.imageUrl, stats: input.stats, tags: input.tags };
+  return { size: input.size, imageUrl: input.imageUrl, stats: input.stats, tags: input.tags, ...(input.contentId !== undefined ? { contentId: input.contentId } : {}) };
 }
 
 export async function insertItem(db: Db, input: CreateLibraryItem): Promise<LibraryItem> {
@@ -148,6 +151,7 @@ export async function updateItem(db: Db, id: string, patch: UpdateLibraryItem): 
     imageUrl: patch.imageUrl !== undefined ? patch.imageUrl : current.imageUrl,
     stats: patch.stats ?? current.stats,
     tags: patch.tags ?? current.tags,
+    ...(patch.contentId !== undefined ? { contentId: patch.contentId } : current.contentId !== undefined ? { contentId: current.contentId } : {}),
   };
   await db
     .update(libraryItem)

@@ -1,18 +1,21 @@
 import {
   LIMITS,
+  isPhysicalDamage,
   type Command,
+  type DamageType,
   type GroupAction,
   type TokenGroup,
   type TokenView
 } from "@lanterna/shared";
 import { conditionName, effectInput, type EffectDraft } from "./effectsLogic";
+import { DAMAGE_LABEL } from "../sheets/sheetLogic";
 
 /**
  * Selezione per categoria, gruppi salvati e azioni rapide: logica pura. Il server resta l'arbitro: ogni azione
  * e' un solo `group.apply` (atomico, annullabile in un colpo) e i permessi si verificano li'.
  */
 
-export type KindFilter = "all" | "pc" | "monster" | "object";
+export type KindFilter = "all" | "pc" | "npc" | "monster" | "object";
 
 export interface Category {
   kind: KindFilter;
@@ -22,7 +25,7 @@ export interface Category {
 
 export const ALL_TOKENS: Category = { kind: "all", faction: null };
 
-export const KIND_LABELS: Record<TokenView["kind"], string> = { pc: "Personaggio", monster: "Mostro", object: "Oggetto" };
+export const KIND_LABELS: Record<TokenView["kind"], string> = { pc: "Personaggio", npc: "NPC", monster: "Mostro", object: "Oggetto" };
 
 /** Token della scena che corrispondono alla categoria. Il GM include anche quelli nascosti (solo lui li riceve). */
 export function selectByCategory(tokens: readonly TokenView[], sceneId: string, cat: Category): TokenView[] {
@@ -94,7 +97,8 @@ export const ACTION_LABELS: Record<ActionKind, string> = {
 };
 
 /** Scorciatoie da tastiera (con il focus sulla mappa): una lettera per azione. */
-export const ACTION_KEYS: Record<string, ActionKind> = { d: "damage", h: "heal", k: "condition", e: "effect", m: "move" };
+// `d` non e' piu' danno (e' WASD per muovere); `m` apre la modifica del token, non uno spostamento.
+export const ACTION_KEYS: Record<string, ActionKind> = { x: "damage", h: "heal", k: "condition", e: "effect" };
 
 export function actionForKey(key: string): ActionKind | null {
   return ACTION_KEYS[key.toLowerCase()] ?? null;
@@ -118,6 +122,9 @@ export interface ActionDraft {
   /** Sposta: celle in orizzontale (destra positivo) e verticale (giu' positivo). */
   dx: string;
   dy: string;
+  /** Danno: tipo (facoltativo) e, per i tipi fisici, se e magico. */
+  damageType?: DamageType | "";
+  magical?: boolean;
 }
 
 export function parseAmount(text: string): number | null {
@@ -140,7 +147,14 @@ export function groupAction(d: ActionDraft, effectId: string, cellSize: number):
   switch (d.kind) {
     case "damage": {
       const amount = parseAmount(d.amount);
-      return amount === null ? null : { kind: "damage", amount, ...(d.critical ? { critical: true } : {}) };
+      if (amount === null) return null;
+      const type = d.damageType ?? "";
+      return {
+        kind: "damage",
+        amount,
+        ...(d.critical ? { critical: true } : {}),
+        ...(type ? { damageType: type, ...(d.magical ? { magical: true } : {}) } : {}),
+      };
     }
     case "heal": {
       const amount = parseAmount(d.amount);
@@ -175,8 +189,10 @@ export function applyCommand(tokenIds: readonly string[], action: GroupAction): 
 export function describeAction(d: ActionDraft, count: number): string {
   const who = count === 1 ? "1 token" : `${count} token`;
   switch (d.kind) {
-    case "damage":
-      return `Danno ${d.amount.trim()}${d.critical ? " (critico)" : ""} a ${who}`;
+    case "damage": {
+      const type = d.damageType ? ` ${DAMAGE_LABEL[d.damageType].toLowerCase()}${isPhysicalDamage(d.damageType) && d.magical ? " magico" : ""}` : "";
+      return `Danno ${d.amount.trim()}${type}${d.critical ? " (critico)" : ""} a ${who}`;
+    }
     case "heal":
       return `Cura ${d.amount.trim()} a ${who}`;
     case "tempHp":

@@ -26,6 +26,9 @@ const length = z.number().positive().max(LIMITS.sceneMaxSize);
 const PointSchema = z.strictObject({ x: coord, y: coord });
 export type Point = z.infer<typeof PointSchema>;
 
+/** Celle massime di una freccia tracciata lungo un percorso. */
+export const ARROW_PATH_MAX = 200;
+
 export const ShapeSchema = z.discriminatedUnion("kind", [
   /** Righello: poligonale da 2 a 16 punti. */
   z.strictObject({ kind: z.literal("ruler"), points: z.array(PointSchema).min(2).max(16) }),
@@ -41,8 +44,20 @@ export const ShapeSchema = z.discriminatedUnion("kind", [
   }),
   /** Linea (striscia) da (x1, y1) a (x2, y2) larga `width`, a estremi piatti. */
   z.strictObject({ kind: z.literal("line"), x1: coord, y1: coord, x2: coord, y2: coord, width: length }),
-  /** Freccia di intenzione ("voglio andare/attaccare lì"). */
-  z.strictObject({ kind: z.literal("arrow"), x1: coord, y1: coord, x2: coord, y2: coord }),
+  /**
+   * Freccia di intenzione ("voglio andare/attaccare lì"). Facoltativo `path`: il percorso seguito, come centri di
+   * cella in ordine (la freccia passa lungo le celle, non in linea d'aria); `x1,y1` e `x2,y2` restano il primo e l'ultimo punto.
+   */
+  z.strictObject({
+    kind: z.literal("arrow"),
+    x1: coord,
+    y1: coord,
+    x2: coord,
+    y2: coord,
+    path: z.array(PointSchema).min(2).max(ARROW_PATH_MAX).optional(),
+  }),
+  /** Spettro di un token: dove stava prima di muoversi (cerchio di raggio `radius`, pixel di mappa). */
+  z.strictObject({ kind: z.literal("ghost"), x: coord, y: coord, radius: length }),
   /** Ping ("guardate qui"), con etichetta facoltativa di testo semplice. */
   z.strictObject({
     kind: z.literal("ping"),
@@ -119,6 +134,23 @@ export function lineContains(
   return perp <= half + EPS;
 }
 
+/**
+ * Il punto sta dentro la forma? Solo per cerchio, cono e linea (le forme di area degli incantesimi); le altre
+ * forme non contengono punti (`false`). Usato dal server per i token dentro un'area lanciata.
+ */
+export function shapeContainsPoint(shape: Shape, px: number, py: number): boolean {
+  switch (shape.kind) {
+    case "circle":
+      return circleContains(shape, px, py);
+    case "cone":
+      return coneContains(shape, px, py);
+    case "line":
+      return lineContains(shape, px, py);
+    default:
+      return false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Celle coperte
 // ---------------------------------------------------------------------------
@@ -179,6 +211,7 @@ export function shapeCells(
       addPoint(shape.x, shape.y);
       break;
     case "circle":
+    case "ghost":
       addPoint(shape.x, shape.y);
       ok = scan(shape.x - shape.radius, shape.y - shape.radius, shape.x + shape.radius, shape.y + shape.radius, (x, y) =>
         circleContains(shape, x, y),
@@ -203,10 +236,7 @@ export function shapeCells(
       break;
     }
     case "arrow":
-      ok = walk([
-        { x: shape.x1, y: shape.y1 },
-        { x: shape.x2, y: shape.y2 },
-      ]);
+      ok = walk(arrowPoints(shape));
       break;
     case "ruler":
       ok = walk(shape.points);
@@ -263,17 +293,27 @@ export function shapePoints(shape: Shape): Point[] {
   switch (shape.kind) {
     case "ping":
     case "circle":
+    case "ghost":
     case "cone":
       return [{ x: shape.x, y: shape.y }];
     case "line":
-    case "arrow":
       return [
         { x: shape.x1, y: shape.y1 },
         { x: shape.x2, y: shape.y2 },
       ];
+    case "arrow":
+      return arrowPoints(shape);
     case "ruler":
       return shape.points;
   }
+}
+
+/** Punti di una freccia: il percorso se c'è, altrimenti il segmento fra i due estremi. */
+export function arrowPoints(shape: { x1: number; y1: number; x2: number; y2: number; path?: Point[] }): Point[] {
+  return shape.path ?? [
+    { x: shape.x1, y: shape.y1 },
+    { x: shape.x2, y: shape.y2 },
+  ];
 }
 
 /**

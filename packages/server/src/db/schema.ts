@@ -94,7 +94,10 @@ export const campaign = sqliteTable("campaign", {
   ...timestamps,
 });
 
-/** Membri di una campagna. Il ruolo nella campagna è quello dell'account (admin = GM). */
+/**
+ * Membri di una campagna. Il ruolo è DELLA CAMPAGNA (`gm` | `player`): un account può essere GM in una campagna e
+ * giocatore in un'altra. Il ruolo globale `user.role` (admin) gestisce solo gli account; chi lo assegna sono gli admin.
+ */
 export const campaignMember = sqliteTable(
   "campaign_member",
   {
@@ -104,6 +107,7 @@ export const campaignMember = sqliteTable(
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
+    role: text("role", { enum: ["gm", "player"] }).notNull().default("player"),
     createdAt: timestamps.createdAt,
   },
   (t) => [primaryKey({ columns: [t.campaignId, t.userId] }), index("campaign_member_user_idx").on(t.userId)],
@@ -149,6 +153,19 @@ export const token = sqliteTable(
  */
 export const fog = sqliteTable(
   "fog",
+  {
+    campaignId: text("campaign_id")
+      .notNull()
+      .references(() => campaign.id, { onDelete: "cascade" }),
+    sceneId: text("scene_id").notNull(),
+    data: text("data").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.campaignId, t.sceneId] })],
+);
+
+/** Luce per area (M11): una riga per scena, `data` = `LightLayer` in JSON validato con `LightLayerSchema`. */
+export const lightLayer = sqliteTable(
+  "light_layer",
   {
     campaignId: text("campaign_id")
       .notNull()
@@ -220,6 +237,26 @@ export const tokenGroup = sqliteTable(
 );
 
 /** Registro dei cambiamenti per versione (riconnessione con delta anche dopo un riavvio). */
+/**
+ * Registro di gioco (solo GM): una riga per comando applicato, con le frasi che lo descrivono.
+ * Si conservano solo le ultime voci di ogni campagna (vedi `gamelog/store.ts`).
+ */
+export const gameLog = sqliteTable(
+  "game_log",
+  {
+    id: text("id").primaryKey(),
+    campaignId: text("campaign_id")
+      .notNull()
+      .references(() => campaign.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    at: text("at").notNull(),
+    actor: text("actor").notNull(),
+    /** Frasi in JSON (`string[]`). */
+    lines: text("lines").notNull(),
+  },
+  (t) => [index("game_log_campaign_idx").on(t.campaignId, t.version)],
+);
+
 export const campaignEvent = sqliteTable(
   "campaign_event",
   {
@@ -314,6 +351,21 @@ export const formTemplate = sqliteTable("form_template", {
   ...timestamps,
 });
 
+/** PDF di una singola scheda `pc` (il GM lo carica per ogni personaggio). Il file è `UPLOAD_DIR/sheet-forms/<sheetId>.pdf`. */
+export const sheetFormTemplate = sqliteTable("sheet_form_template", {
+  sheetId: text("sheet_id")
+    .primaryKey()
+    .references(() => characterSheet.id, { onDelete: "cascade" }),
+  campaignId: text("campaign_id")
+    .notNull()
+    .references(() => campaign.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  pages: integer("pages").notNull(),
+  fields: text("fields").notNull(),
+  pdfBytes: integer("pdf_bytes").notNull(),
+  ...timestamps,
+});
+
 export const characterSheet = sqliteTable(
   "character_sheet",
   {
@@ -321,7 +373,7 @@ export const characterSheet = sqliteTable(
     campaignId: text("campaign_id")
       .notNull()
       .references(() => campaign.id, { onDelete: "cascade" }),
-    kind: text("kind").$type<"pc" | "monster">().notNull(),
+    kind: text("kind").$type<"pc" | "npc" | "monster">().notNull(),
     ownerUserId: text("owner_user_id").references(() => user.id, { onDelete: "set null" }),
     tokenId: text("token_id"),
     name: text("name").notNull(),
@@ -346,7 +398,7 @@ export const libraryItem = sqliteTable(
     id: text("id").primaryKey(),
     campaignId: text("campaign_id").references(() => campaign.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
-    kind: text("kind").$type<"pc" | "monster" | "object">().notNull(),
+    kind: text("kind").$type<"pc" | "npc" | "monster" | "object">().notNull(),
     data: text("data").notNull(),
     ...timestamps,
   },
@@ -363,15 +415,18 @@ export const schema = {
   scene,
   token,
   fog,
+  lightLayer,
   wall,
   prop,
   combat,
   tokenGroup,
   campaignEvent,
+  gameLog,
   asset,
   chatEntry,
   content,
   characterSheet,
   formTemplate,
+  sheetFormTemplate,
   libraryItem,
 };

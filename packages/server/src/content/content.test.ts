@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { addMemberAs, createCampaignAs } from "../test/campaign.js";
+import { addMemberAs, createCampaignAs, setRoleAs } from "../test/campaign.js";
 import { ORIGIN, createTestApp, loginAs, type TestContext } from "../test/helpers.js";
 import { listJsonFiles, readContentFile } from "./files.js";
 import { ContentValidationError, parseContent } from "./schema.js";
@@ -218,5 +218,39 @@ describe("REST /content", () => {
     expect(res.headers["content-type"]).toMatch(/^application\/json/);
     expect(res.headers["x-content-type-options"]).toBe("nosniff");
     expect(res.headers["content-security-policy"]).toMatch(/default-src 'none'/);
+  });
+});
+
+describe("GM di campagna non admin", () => {
+  const post = (cookie: string, payload: unknown) =>
+    ctx.app.inject({ method: "POST", url: "/content/import", headers: { origin: ORIGIN, cookie }, payload: payload as object });
+  const get = (url: string, cookie: string) => ctx.app.inject({ method: "GET", url, headers: { cookie } });
+  it("il GM legge anche mostri e note globali e i tipi delle proprie campagne; i mostri altrui restano chiusi", async () => {
+    ctx = await createTestApp();
+    const gm = await loginAs(ctx.app, "admin");
+    const player = await loginAs(ctx.app, "player");
+    const gmUser = await loginAs(ctx.app, "player");
+    const mine = await createCampaignAs(ctx, gm.cookie, "Mia");
+    await addMemberAs(ctx, gm.cookie, mine, gmUser.user.id);
+    await setRoleAs(ctx, gm.cookie, mine, gmUser.user.id, "admin");
+    const altrui = await createCampaignAs(ctx, gm.cookie, "Altrui");
+    await addMemberAs(ctx, gm.cookie, altrui, gmUser.user.id); // solo giocatore lì
+    await post(gm.cookie, sample());
+    await post(gm.cookie, { source: "Casa mia", campaignId: mine, items: [{ kind: "monster", name: "Mostro del GM", data: { text: "Inventato" } }] });
+    await post(gm.cookie, { source: "Casa altrui", campaignId: altrui, items: [{ kind: "monster", name: "Mostro altrui", data: { text: "Inventato" } }] });
+
+    const names = (await get("/content", gmUser.cookie)).json().items.map((i: { name: string }) => i.name);
+    expect(names).toEqual(expect.arrayContaining(["Lanterna cieca", "Scintilla di prova", "Mostro del GM"]));
+    expect(names).not.toContain("Mostro altrui");
+    const monsters = (await get("/content?kind=monster", gmUser.cookie)).json().items as { id: string; name: string }[];
+    expect(monsters.map((m) => m.name)).toContain("Mostro del GM");
+    expect(monsters.map((m) => m.name)).not.toContain("Mostro altrui");
+    const own = monsters.find((m) => m.name === "Mostro del GM")!;
+    expect((await get(`/content/${own.id}`, gmUser.cookie)).statusCode).toBe(200);
+    // Mostro di una campagna dove è solo giocatore: 404 anche per id.
+    const hidden = (await get("/content?kind=monster", gm.cookie)).json().items.find((i: { name: string }) => i.name === "Mostro altrui") as { id: string };
+    expect((await get(`/content/${hidden.id}`, gmUser.cookie)).statusCode).toBe(404);
+    // Il giocatore puro non cambia: niente mostri.
+    expect((await get("/content?kind=monster", player.cookie)).json().items).toEqual([]);
   });
 });

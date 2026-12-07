@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { blankDoc, damageSheet, deriveDoc, parseSheetDoc, type SheetDoc, type SheetSummary, type TokenView } from "@lanterna/shared";
+import { blankDoc, damageSheet, deriveDoc, parseSheetDoc, sightSourceOf, type SheetDoc, type SheetSummary, type TokenView } from "@lanterna/shared";
 import { itemFromContent, spellFromContent } from "./fromContent";
-import { applySheetOp, formulaOf, matchesQuery, normalize, planTokenSync, rollTargetFor, signed } from "./sheetLogic";
+import { applySheetOp, formulaOf, matchesQuery, normalize, planTokenSync, rollTargetFor, signed, visionFromSheet } from "./sheetLogic";
 
 /* Dati FITTIZI: nessun contenuto di manuali. */
 
@@ -24,8 +24,8 @@ describe("formula dei tiri", () => {
   it("modificatori e competenza dalla scheda", () => {
     const doc = hero();
     expect(formulaOf(rollTargetFor(doc, { kind: "skill", skill: "perception" }))).toBe("1d20+3");
-    // Competenza in Furtività: solo il bonus di competenza (nessuna maestria).
-    expect(formulaOf(rollTargetFor(doc, { kind: "skill", skill: "stealth" }))).toBe("1d20+4");
+    // Furtività con competenza: bonus pieno (competenza + Destrezza). L'esperto (doppio) è coperto nei test di shared.
+    expect(formulaOf(rollTargetFor(doc, { kind: "skill", skill: "stealth" }))).toBe("1d20+6");
     expect(formulaOf(rollTargetFor(doc, { kind: "check", ability: "str" }))).toBe("1d20");
     expect(signed(-2)).toBe("−2");
   });
@@ -73,46 +73,79 @@ describe("sincronizzazione scheda -> token", () => {
     campaignId: "c1",
     kind: "pc",
     name: "Eroe",
+    damageResponse: { resistances: [], immunities: [], vulnerabilities: [] },
     ownerUserId: "luca",
     tokenId: "t1",
     version: 1,
     updatedAt: "2026-01-01T00:00:00.000Z",
     level: 1,
+    speed: 30,
+    initiative: 0,
+    dead: false,
     hp: { current: 8, max: 8, temp: 0 },
     conditions: [],
     exhaustion: 0,
+    darkvision: 0,
     ...over
   });
   const token = (over: Partial<TokenView> = {}) =>
-    ({ id: "t1", conditions: [{ id: "custom", name: "Benedetto" }], health: { current: 8, max: 8, temp: 0 }, ...over }) as TokenView;
+    ({ id: "t1", conditions: [{ id: "custom", name: "Benedetto" }], health: { current: 8, max: 8, temp: 0 }, speed: 30, ...over }) as TokenView;
 
-  it("la prima osservazione non sovrascrive la barra del token", () => {
-    const r = planTokenSync(new Map(), [sheet({ hp: { current: 2, max: 8, temp: 0 } })], [token()]);
-    expect(r.updates).toEqual([]);
+  it("la barra del token viene riallineata alla scheda, anche alla prima osservazione", () => {
+    const r = planTokenSync([sheet({ hp: { current: 2, max: 8, temp: 0 } })], [token()]);
+    expect(r).toHaveLength(1);
+    expect(r[0]!.patch.health).toEqual({ current: 2, max: 8, temp: 0 });
   });
 
   it("un cambio di PF o condizioni copia PF e condizioni 5e e conserva quelle personalizzate", () => {
-    const first = planTokenSync(new Map(), [sheet()], [token()]);
-    const r = planTokenSync(first.next, [sheet({ hp: { current: 3, max: 8, temp: 2 }, conditions: ["poisoned"] })], [token()]);
-    expect(r.updates).toEqual([
-      {
-        tokenId: "t1",
-        patch: {
-          health: { current: 3, max: 8, temp: 2 },
-          conditions: [
-            { id: "custom", name: "Benedetto" },
-            { id: "poisoned", name: "Avvelenato" }
-          ]
-        }
-      }
-    ]);
-    // Nessuna ripetizione finché la scheda non cambia di nuovo (il GM può ritoccare la barra).
-    expect(planTokenSync(r.next, [sheet({ hp: { current: 3, max: 8, temp: 2 }, conditions: ["poisoned"] })], [token({ health: { current: 7, max: 8, temp: 0 } })]).updates).toEqual([]);
+    const r = planTokenSync([sheet({ hp: { current: 3, max: 8, temp: 2 }, conditions: ["poisoned"] })], [token()]);
+    expect(r).toHaveLength(1);
+    expect(r[0]!.patch.health).toEqual({ current: 3, max: 8, temp: 2 });
+    // La condizione personalizzata del token resta; quella 5e arriva dalla scheda.
+    expect(r[0]!.patch.conditions!.map((c) => c.id)).toEqual(["custom", "poisoned"]);
+  });
+
+  it("se la barra del token è stata cambiata a mano la scheda la riporta al suo valore", () => {
+    const r = planTokenSync([sheet({ hp: { current: 3, max: 8, temp: 0 } })], [token({ health: { current: 7, max: 8, temp: 0 } })]);
+    expect(r).toHaveLength(1);
+    expect(r[0]!.patch.health).toEqual({ current: 3, max: 8, temp: 0 });
+  });
+
+  it("se token e scheda coincidono non si scrive nulla", () => {
+    expect(planTokenSync([sheet({ hp: { current: 8, max: 8, temp: 0 } })], [token({ health: { current: 8, max: 8, temp: 0 } })])).toEqual([]);
+  });
+
+  it("la scurovisione della scheda arriva alla vista del token e lascia il resto della vista", () => {
+    const r = planTokenSync([sheet({ darkvision: 60 })], [token({ vision: { range: 30, darkvision: 0, bright: 5, dim: 5 } })]);
+    expect(r).toHaveLength(1);
+    expect(r[0]!.patch.vision).toEqual({ range: 30, darkvision: 60, bright: 5, dim: 5 });
+    // Una volta allineato non si riscrive più.
+    expect(planTokenSync([sheet({ darkvision: 60 })], [token({ vision: r[0]!.patch.vision })])).toEqual([]);
+  });
+
+  it("un token senza vista riceve una vista solo se la scheda ha scurovisione", () => {
+    expect(planTokenSync([sheet({ darkvision: 0 })], [token({ vision: null })])).toEqual([]);
+    const r = planTokenSync([sheet({ darkvision: 120 })], [token({ vision: null })]);
+    expect(r[0]!.patch.vision).toEqual({ range: null, darkvision: 120, bright: 0, dim: 0 });
+  });
+
+  it("senza scheda collegata la vista del token resta quella impostata a mano", () => {
+    const vision = { range: null, darkvision: 10, bright: 0, dim: 0 };
+    expect(planTokenSync([sheet({ tokenId: null, darkvision: 60 })], [token({ vision })])).toEqual([]);
+    expect(planTokenSync([sheet({ tokenId: "assente", darkvision: 60 })], [token({ vision })])).toEqual([]);
+  });
+
+  it("la luce usa la scurovisione copiata dalla scheda", () => {
+    const [update] = planTokenSync([sheet({ darkvision: 60 })], [token({ x: 100, y: 200, vision: null })]);
+    const moved = { x: 100, y: 200, vision: update!.patch.vision };
+    // 10 pixel per piede: 60 piedi di scurovisione = 600 pixel.
+    expect(sightSourceOf(moved, 10)).toEqual({ x: 100, y: 200, radius: 600 });
+    expect(visionFromSheet(null, 0)).toBeNull();
   });
 
   it("un token senza barra la riceve subito; senza token o senza legame non si fa nulla", () => {
-    expect(planTokenSync(new Map(), [sheet()], [token({ health: null })]).updates).toHaveLength(1);
-    expect(planTokenSync(new Map(), [sheet({ tokenId: null })], [token({ health: null })]).updates).toEqual([]);
-    expect(planTokenSync(new Map(), [sheet({ tokenId: "assente" })], [token({ health: null })]).updates).toEqual([]);
+    expect(planTokenSync([sheet()], [token({ health: null })])).toHaveLength(1);
+    expect(planTokenSync([sheet({ tokenId: null })], [token({ health: null })])).toEqual([]);
+    expect(planTokenSync([sheet({ tokenId: "assente" })], [token({ health: null })])).toEqual([]);
   });
 });

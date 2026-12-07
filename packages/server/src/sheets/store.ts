@@ -13,7 +13,7 @@ export interface Viewer {
 }
 
 /** Il documento in database viene validato a ogni lettura: se è corrotto la lettura fallisce (500), non passa. */
-function readDoc(row: Row): SheetDoc {
+export function readDoc(row: Row): SheetDoc {
   return parseSheetDoc(JSON.parse(row.data));
 }
 

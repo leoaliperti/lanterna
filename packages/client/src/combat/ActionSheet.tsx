@@ -5,11 +5,17 @@ import { useCommands } from "../realtime/RealtimeProvider";
 import { CONDITION_LIST } from "../table/conditions";
 import { emptyEffectDraft, hasEffectErrors, validateEffectDraft } from "./effectsLogic";
 import { ACTION_LABELS, applyCommand, describeAction, groupAction, type ActionDraft, type ActionKind } from "./selectionLogic";
+import { DAMAGE_OPTIONS } from "../sheets/sheetLogic";
+import { isPhysicalDamage } from "@lanterna/shared";
 import "./combat.css";
 
 export interface ActionRequest {
   kind: ActionKind;
   tokenIds: readonly string[];
+  /** Per l'effetto aperto da una condizione (editor del token): la condizione è già scelta. */
+  conditionId?: string;
+  /** Il token è in un combattimento: la durata dell'effetto si conta in round, altrimenti in minuti di gioco. */
+  inCombat?: boolean;
 }
 
 export interface ActionSheetProps {
@@ -20,20 +26,29 @@ export interface ActionSheetProps {
   onClose: () => void;
 }
 
-function initialDraft(kind: ActionKind): ActionDraft {
+function initialDraft(kind: ActionKind, inCombat: boolean, conditionId?: string): ActionDraft {
   return {
     kind,
     amount: "",
     critical: false,
-    conditionId: "",
+    conditionId: conditionId ?? "",
     removeCondition: false,
-    effect: emptyEffectDraft(),
+    effect: emptyEffectDraft(inCombat ? "rounds" : "minutes", conditionId ?? null),
     dx: "0",
-    dy: "0"
+    dy: "0",
+    damageType: "",
+    magical: false
   };
 }
 
 const NO_CONDITION = "__none__";
+const NO_DAMAGE_TYPE = "__none__";
+
+/** Il primo token è in un combattimento della sua scena (la durata dell'effetto si conta in round). */
+export function isInCombat(view: CampaignView, tokenIds: readonly string[]): boolean {
+  const sceneId = view.tokens.find((t) => t.id === tokenIds[0])?.sceneId;
+  return sceneId !== undefined && (view.combats ?? []).some((c) => c.sceneId === sceneId);
+}
 
 /**
  * Azione rapida su uno o piu' token (danno, cura, PF temporanei, condizione, effetto, spostamento). Invia un solo
@@ -42,7 +57,7 @@ const NO_CONDITION = "__none__";
 export function ActionSheet({ view, cellSize, request, onClose }: ActionSheetProps) {
   const { run, undo } = useCommands();
   const toast = useToast();
-  const [draft, setDraft] = useState<ActionDraft>(() => initialDraft(request?.kind ?? "damage"));
+  const [draft, setDraft] = useState<ActionDraft>(() => initialDraft(request?.kind ?? "damage", request?.inCombat ?? false, request?.conditionId));
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const open = request !== null;
@@ -53,7 +68,7 @@ export function ActionSheet({ view, cellSize, request, onClose }: ActionSheetPro
   // Si riparte da una bozza pulita a ogni apertura.
   useEffect(() => {
     if (request) {
-      setDraft(initialDraft(request.kind));
+      setDraft(initialDraft(request.kind, request.inCombat ?? false, request.conditionId));
       setSubmitted(false);
       setBusy(false);
     }
@@ -109,6 +124,20 @@ export function ActionSheet({ view, cellSize, request, onClose }: ActionSheetPro
           />
         ) : null}
         {kind === "damage" ? <Toggle label="Colpo critico" checked={draft.critical} onCheckedChange={(v) => set("critical", v)} /> : null}
+        {kind === "damage" ? (
+          <div className="a-field-group">
+            <span className="t-footnote a-muted">Tipo di danno</span>
+            <Picker
+              label="Tipo di danno"
+              options={[{ value: NO_DAMAGE_TYPE, label: "Nessuno" }, ...DAMAGE_OPTIONS.map((o) => ({ value: o.value as string, label: o.label }))]}
+              value={draft.damageType || NO_DAMAGE_TYPE}
+              onValueChange={(v) => set("damageType", v === NO_DAMAGE_TYPE ? "" : (v as ActionDraft["damageType"]))}
+            />
+          </div>
+        ) : null}
+        {kind === "damage" && draft.damageType && isPhysicalDamage(draft.damageType) ? (
+          <Toggle label="Attacco magico" checked={draft.magical === true} onCheckedChange={(v) => set("magical", v)} />
+        ) : null}
         {kind === "damage" ? <p className="t-caption1 a-muted c-hint">Il danno scala prima i PF temporanei. Chi non ha la barra della vita non cambia.</p> : null}
 
         {kind === "condition" ? (
@@ -147,35 +176,43 @@ export function ActionSheet({ view, cellSize, request, onClose }: ActionSheetPro
               <p className="t-caption1 a-muted">La condizione si aggiunge ai token e si toglie alla scadenza.</p>
             </div>
             <TextField
-              label="Durata in round"
+              label={draft.effect.unit === "rounds" ? "Durata in round" : "Durata in minuti di gioco"}
               inputMode="numeric"
               value={draft.effect.duration}
               onChange={(e) => set("effect", { ...draft.effect, duration: e.target.value })}
               error={submitted ? (effectErrors.duration ?? undefined) : undefined}
-              helper="Vuoto = senza scadenza. Un round è un turno di chi ha lanciato l'effetto."
+              helper={
+                draft.effect.unit === "rounds"
+                  ? "Vuoto = senza scadenza. Un round è un turno di chi ha lanciato l'effetto."
+                  : "Vuoto = senza scadenza. Scade quando l'orologio di gioco arriva a quell'ora."
+              }
               autoComplete="off"
             />
-            <div className="a-field-group">
-              <span className="t-footnote a-muted">Scade</span>
-              <SegmentedControl
-                aria-label="Momento della scadenza"
-                value={draft.effect.timing}
-                onValueChange={(v) => set("effect", { ...draft.effect, timing: v })}
-                options={[
-                  { value: "start", label: "A inizio turno" },
-                  { value: "end", label: "A fine turno" }
-                ]}
-              />
-            </div>
-            <div className="a-field-group">
-              <span className="t-footnote a-muted">Conta il turno di</span>
-              <Picker
-                label="Conta il turno di"
-                options={[{ value: NO_CONDITION, label: "Il token stesso" }, ...sceneTokens.map((t) => ({ value: t.id, label: t.name }))]}
-                value={draft.effect.anchorTokenId ?? NO_CONDITION}
-                onValueChange={(v) => set("effect", { ...draft.effect, anchorTokenId: v === NO_CONDITION ? null : v })}
-              />
-            </div>
+            {draft.effect.unit === "rounds" ? (
+              <>
+                <div className="a-field-group">
+                  <span className="t-footnote a-muted">Scade</span>
+                  <SegmentedControl
+                    aria-label="Momento della scadenza"
+                    value={draft.effect.timing}
+                    onValueChange={(v) => set("effect", { ...draft.effect, timing: v })}
+                    options={[
+                      { value: "start", label: "A inizio turno" },
+                      { value: "end", label: "A fine turno" }
+                    ]}
+                  />
+                </div>
+                <div className="a-field-group">
+                  <span className="t-footnote a-muted">Conta il turno di</span>
+                  <Picker
+                    label="Conta il turno di"
+                    options={[{ value: NO_CONDITION, label: "Il token stesso" }, ...sceneTokens.map((t) => ({ value: t.id, label: t.name }))]}
+                    value={draft.effect.anchorTokenId ?? NO_CONDITION}
+                    onValueChange={(v) => set("effect", { ...draft.effect, anchorTokenId: v === NO_CONDITION ? null : v })}
+                  />
+                </div>
+              </>
+            ) : null}
             <Toggle label="Segreto (lo vede solo il GM)" checked={draft.effect.secret} onCheckedChange={(v) => set("effect", { ...draft.effect, secret: v })} />
           </>
         ) : null}

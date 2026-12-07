@@ -16,7 +16,7 @@ import {
   type UploadResponse,
 } from "@lanterna/shared";
 import { buildZip, emptyDocs, importForm, type Entry } from "../test/archive.js";
-import { MAIN, command, createTable, hello, populate, scene, token } from "../test/campaign.js";
+import { MAIN, command, createTable, hello, populate, scene, setRoleAs, token } from "../test/campaign.js";
 import { ORIGIN, createTestApp, loginAs, type TestContext } from "../test/helpers.js";
 import { makePng, multipart } from "../test/images.js";
 import { WsClient, listen } from "../test/ws.js";
@@ -191,7 +191,7 @@ describe("esportazione", { timeout: 60_000 }, () => {
     expect((JSON.parse(strFromU8(files["manifest.json"]!)) as { includesChat: boolean }).includesChat).toBe(false);
   });
 
-  it("solo admin: anonimo 401, giocatore 403 (anche con campagna inesistente), admin su campagna inesistente 404", async () => {
+  it("import solo admin; export del GM: anonimo 401, giocatore 403, campagna inesistente 404", async () => {
     await startApp();
     const t = await createTable(ctx);
     const zip = buildZip(emptyDocs());
@@ -201,12 +201,22 @@ describe("esportazione", { timeout: 60_000 }, () => {
     expect((await anon("GET", `/campaigns/${t.campaignId}/export`)).statusCode).toBe(401);
     expect((await anon("POST", "/campaigns/import")).statusCode).toBe(401);
     expect((await exportZip(t.p1.cookie, t.campaignId)).statusCode).toBe(403);
-    expect((await exportZip(t.p1.cookie, "inesistente")).statusCode).toBe(403);
+    expect((await exportZip(t.p1.cookie, "inesistente")).statusCode).toBe(404);
     const before = (await rest<{ campaigns: unknown[] }>(t.gm.cookie, "GET", "/campaigns")).json().campaigns.length;
     expect((await importZip(t.p1.cookie, zip)).statusCode).toBe(403);
     expect((await importZip(t.p1.cookie, zip, undefined, true)).statusCode).toBe(403);
     expect((await exportZip(t.gm.cookie, "inesistente")).statusCode).toBe(404);
     expect((await rest<{ campaigns: unknown[] }>(t.gm.cookie, "GET", "/campaigns")).json().campaigns.length).toBe(before);
+  });
+
+  it("export: solo il GM DI QUELLA campagna. L'admin globale che non ne è GM riceve 403", async () => {
+    await startApp();
+    const t = await createTable(ctx);
+    // Il giocatore p1 diventa GM; l'admin creatore (ancora admin globale) resta solo admin.
+    await setRoleAs(ctx, t.gm.cookie, t.campaignId, t.p1.id, "admin");
+    await setRoleAs(ctx, t.gm.cookie, t.campaignId, t.gm.id, "player");
+    expect((await exportZip(t.gm.cookie, t.campaignId)).statusCode).toBe(403);
+    expect((await exportZip(t.p1.cookie, t.campaignId)).statusCode).toBe(200);
   });
 
   it("rifiuta una campagna oltre il limite di dimensione, prima di inviare byte", async () => {

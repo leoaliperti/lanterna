@@ -1,4 +1,4 @@
-import type { SheetItem, SheetSpell } from "@lanterna/shared";
+import { spellStatsSchema, type SheetItem, type SheetSpell } from "@lanterna/shared";
 import { newId } from "./sheetLogic";
 
 /* Dalla libreria importata alla scheda. I formati dei dati importati sono liberi (docs/CONTENT.md):
@@ -26,7 +26,8 @@ export function spellFromContent(doc: ContentLike): SheetSpell {
     level: Math.round(num(doc.data["level"], 0, 9, 0)),
     prepared: false,
     notes: text(doc.data["text"], 2000),
-    contentId: doc.id
+    contentId: doc.id,
+    ...spellStatsSchema.parse({})
   };
 }
 

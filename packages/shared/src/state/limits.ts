@@ -22,6 +22,8 @@ export const LIMITS = {
   maxWalls: 5000,
   /** Oggetti di scena (M10), in tutta la campagna. */
   maxProps: 3000,
+  /** Celle di terreno difficile per scena. */
+  maxTerrainCells: 20000,
   /** Terne per maschera di nebbia (vedi `fog.ts`). */
   fogMaxRuns: 20_000,
   /** Maschere personali per scena (giocatori con una maschera diversa da quella di tutti). */
@@ -33,6 +35,8 @@ export const LIMITS = {
   /** Combattimento (M7). */
   maxEffectsPerToken: 16,
   maxEffectRounds: 1000,
+  /** Durata di un effetto fuori dal combattimento, in minuti di gioco (30 giorni). */
+  maxEffectMinutes: 60 * 24 * 30,
   maxParticipants: 200,
   maxRound: 100_000,
   initiativeMin: -1000,

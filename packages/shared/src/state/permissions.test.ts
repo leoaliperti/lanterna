@@ -80,12 +80,11 @@ describe("matrice permessi: token.move", () => {
 
 describe("matrice permessi: token.update per campo", () => {
   for (const [field, patch] of Object.entries(PATCHES)) {
-    const playerAllowed = field === "conditions";
     for (const target of TARGET_KEYS) {
       const cmd: Command = { type: "token.update", tokenId: TARGETS[target], patch };
       it(`${field}: GM -> ${target}`, () => expect(run(GM, cmd)).toBe(gmExpected(target)));
       it(`${field}: giocatore -> ${target}`, () =>
-        expect(run(P1, cmd)).toBe(playerExpected(target, playerAllowed)));
+        expect(run(P1, cmd)).toBe(playerExpected(target, false)));
     }
   }
 

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DamageResponseSchema } from "../rules5e/damage.js";
 import {
   ConditionsSchema,
   HealthSchema,
@@ -16,6 +17,8 @@ import {
   TokenVisionSchema,
 } from "./schema.js";
 import { FogLightingSchema, FogSchema, FogShapeSchema, FogStateSchema, FogTargetSchema } from "./fog.js";
+import { LightLayerSchema, LightLevelSchema } from "./light.js";
+import { TerrainVisibilitySchema } from "./terrain.js";
 import { WallSchema } from "./walls.js";
 import { PropPatchSchema, PropSchema } from "./props.js";
 import {
@@ -75,6 +78,10 @@ export const TokenPatchSchema = z
     effects: EffectsSchema,
     shape: TokenShapeSchema,
     number: TokenNumberSchema.nullable(),
+    deathHp: z.number().int().min(0).nullable(),
+    speed: z.number().min(0).max(500),
+    /** Solo GM (M8): copiate dalla scheda collegata. */
+    damageResponse: DamageResponseSchema.optional(),
   })
   .partial()
   .refine((p) => Object.keys(p).length > 0, { message: "patch vuota" });
@@ -300,6 +307,22 @@ export const CombatStartSchema = z.strictObject({
 export const CombatNextSchema = z.strictObject({ type: z.literal("combat.next"), sceneId: IdSchema });
 export const CombatPreviousSchema = z.strictObject({ type: z.literal("combat.previous"), sceneId: IdSchema });
 export const CombatEndSchema = z.strictObject({ type: z.literal("combat.end"), sceneId: IdSchema });
+/** Scatto: il giocatore, nel SUO turno, raddoppia la velocità per il turno (la cambia di nuovo con un altro dash). */
+export const CombatDashSchema = z.strictObject({ type: z.literal("combat.dash"), sceneId: IdSchema, participantId: IdSchema });
+/**
+ * Terreno difficile della scena: aggiunge (`paint`) o toglie un elenco di celle (coppie colonna, riga). Un
+ * pennello manda al massimo `TERRAIN_CHUNK_CELLS` celle per comando (il messaggio resta sotto il limite). Solo GM.
+ */
+export const TERRAIN_CHUNK_CELLS = 4000;
+export const TerrainPaintSchema = z.strictObject({
+  type: z.literal("terrain.paint"),
+  sceneId: IdSchema,
+  paint: z.boolean(),
+  cells: z
+    .array(z.number().int().min(0).max(LIMITS.sceneMaxSize))
+    .max(2 * TERRAIN_CHUNK_CELLS)
+    .refine((a) => a.length % 2 === 0, { message: "celle a coppie" }),
+});
 /** Imposta il combattimento completo di una scena (`null` = nessuno): inverso per annulla/ripeti. */
 export const CombatRestoreSchema = z.strictObject({
   type: z.literal("combat.restore"),
@@ -347,7 +370,35 @@ export const GroupApplySchema = z.strictObject({
   action: GroupActionSchema,
 });
 
+/**
+ * Luce per area (M11, solo GM). `light.paint` pennella un livello di luce sulle celle della forma (griglia
+ * della luce, copiata dalla scena alla prima pennellata). L'inverso è `light.restore` con il livello prima.
+ */
+export const LightPaintSchema = z.strictObject({
+  type: z.literal("light.paint"),
+  sceneId: IdSchema,
+  shape: FogShapeSchema,
+  level: LightLevelSchema,
+});
+
+/** Rimette la luce della scena com'era (`null` = nessuna luce, tutta in luce intensa). */
+export const LightRestoreSchema = z.strictObject({
+  type: z.literal("light.restore"),
+  sceneId: IdSchema,
+  layer: LightLayerSchema.nullable(),
+});
+
+/** Chi vede il terreno difficile della scena (M11, solo GM). Inverso: il valore precedente. */
+export const TerrainSetVisibilitySchema = z.strictObject({
+  type: z.literal("terrain.setVisibility"),
+  sceneId: IdSchema,
+  visibility: TerrainVisibilitySchema,
+});
+
 export const CommandSchema = z.discriminatedUnion("type", [
+  LightPaintSchema,
+  LightRestoreSchema,
+  TerrainSetVisibilitySchema,
   CombatAddSchema,
   CombatUpdateSchema,
   CombatRemoveSchema,
@@ -358,6 +409,8 @@ export const CommandSchema = z.discriminatedUnion("type", [
   CombatNextSchema,
   CombatPreviousSchema,
   CombatEndSchema,
+  CombatDashSchema,
+  TerrainPaintSchema,
   CombatRestoreSchema,
   EffectAddSchema,
   EffectUpdateSchema,

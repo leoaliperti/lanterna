@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FormError, FormTemplateSchema, applyFormEdit, blankDoc, formValues, readSource, writeSource, type FormTemplate } from "./index.js";
+import { FormError, FormTemplateSchema, applyFormEdit, blankDoc, formValues, readSource, sourceForPdfField, writeSource, type FormTemplate } from "./index.js";
 
 const field = (id: string, source: string, page = 0) => ({ id, page, x: 0.1, y: 0.1, w: 0.2, h: 0.05, source });
 const template = (fields: ReturnType<typeof field>[]): FormTemplate => ({ version: 1, name: "Scheda del GM", pages: 3, fields });
@@ -86,5 +86,24 @@ describe("scrittura delle sorgenti", () => {
     const doc = writeSource(blankDoc("x"), "traits", "Curioso");
     expect(doc.extras.profile.traits).toBe("Curioso");
     expect(() => writeSource(blankDoc("x"), "traits", "x".repeat(3000))).toThrow(FormError);
+  });
+});
+
+describe("campi di un PDF con moduli (AcroForm)", () => {
+  it("un nome di campo che è una sorgente del registro diventa quella sorgente", () => {
+    expect(sourceForPdfField("str.score")).toBe("str.score");
+    expect(sourceForPdfField("  death.successes#2 ")).toBe("death.successes#2");
+  });
+
+  it("un nome sconosciuto resta da calibrare a mano", () => {
+    expect(sourceForPdfField("Nome del personaggio")).toBeNull();
+    expect(sourceForPdfField("")).toBeNull();
+  });
+
+  it("le chiavi ereditate da Object non sono sorgenti", () => {
+    expect(sourceForPdfField("constructor")).toBeNull();
+    expect(readSource(blankDoc("x"), "toString")).toBeNull();
+    expect(() => FormTemplateSchema.parse(template([field("a", "constructor")]))).toThrow();
+    expect(() => writeSource(blankDoc("x"), "__proto__", 1)).toThrow(FormError);
   });
 });

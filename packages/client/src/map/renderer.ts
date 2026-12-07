@@ -1,3 +1,4 @@
+import { LIGHT_ALPHA, LIGHT_COLORS, TERRAIN_ALPHA, TERRAIN_COLOR } from "./lightColors";
 // Pixi 8 senza questo import richiede 'unsafe-eval' nella CSP di produzione.
 import "pixi.js/unsafe-eval";
 import { Application, CanvasSource, Container, Graphics, ImageSource, Sprite, Text, Texture } from "pixi.js";
@@ -9,7 +10,7 @@ import { isTokenShown, rectsIntersect, tokenRadius, visibleRect } from "./geomet
 import { type BackgroundPlan, MAX_LOADED_TILES, needsDetail, planBackground, tileRect, tilesToEvict, visibleTiles } from "./tiles";
 import { type MapTheme, healthColor, kindColor, readTheme } from "./theme";
 import { cellRects, ephemeralAlpha, measureLabel, outlinePolygon } from "./measure";
-import type { Shape } from "@lanterna/shared";
+import { arrowPoints, type Shape } from "@lanterna/shared";
 import type { MapEphemeral, MapPulse, MapScene, MapToken, Point, Size, TokenShape } from "./types";
 
 /**
@@ -120,6 +121,14 @@ export class PixiMapView {
   private rulerGfx = new Graphics();
   private rulerText: Text;
   private handlesGfx = new Graphics();
+  private propGfx = new Graphics();
+  /** Terreno difficile (celle): sotto i token, ridisegnato solo quando cambia l'elenco. */
+  private terrainGfx = new Graphics();
+  private terrainRef: readonly number[] | null | undefined = undefined;
+  private terrainGrid = "";
+  private lightRef: MapScene["light"] = undefined;
+  /** Anteprima oggetto applicata al layer (chiave per non rifare la sincronia a ogni frame). */
+  private propPreviewKey = "";
   /** Forme effimere, bozza di misura e richiami: in coordinate di mappa, sopra i token. */
   private shapesGfx = new Graphics();
   private pulseGfx = new Graphics();
@@ -201,12 +210,12 @@ export class PixiMapView {
     world.isRenderGroup = true;
     // Ordine: sfondo, tessere (giocatore), griglia, aiuto di vista, velo della nebbia, muri, anteprime, token.
     world.addChild(
-      this.bgLayer, this.fogLayer.tilesLayer, this.propLayer.background, this.gridGfx, this.propLayer.ground, this.fogLayer.sightGfx,
+      this.bgLayer, this.fogLayer.tilesLayer, this.propLayer.background, this.gridGfx, this.terrainGfx, this.propLayer.ground, this.fogLayer.sightGfx,
       this.fogLayer.veilLayer, this.fogLayer.wallsGfx,
       this.cellsGfx, this.fogLayer.previewGfx, this.tokenLayer, this.propLayer.above, this.shapesGfx, this.pulseGfx, this.selectionGfx
     );
     this.bgLayer.addChild(this.bgFill);
-    this.overlay.addChild(this.marqueeGfx, this.rulerGfx, this.rulerText, this.handlesGfx);
+    this.overlay.addChild(this.marqueeGfx, this.rulerGfx, this.rulerText, this.handlesGfx, this.propGfx);
     app.stage.addChild(world, this.overlay);
 
     const gl = (app.renderer as unknown as { gl?: WebGL2RenderingContext }).gl;
@@ -258,6 +267,7 @@ export class PixiMapView {
     this.syncBackground(scene);
     this.fogLayer.sync(scene);
     this.propLayer.sync(scene);
+    this.syncTerrain(scene);
     this.syncTokens(scene);
     this.syncHover(scene);
     this.syncPulses(scene.pulses ?? []);
@@ -578,8 +588,9 @@ export class PixiMapView {
         mask.fill(0xffffff);
         s.mask = mask;
         v.body.addChildAt(s, 1);
+        // Non impostare `mask.renderable = false`: Pixi lo gestisce da solo (la maschera non si disegna
+        // in scena). Con `false` la maschera era vuota e l'immagine non compariva.
         v.body.addChildAt(mask, 2);
-        mask.renderable = false;
         this.requestRender();
       });
     }
@@ -617,7 +628,8 @@ export class PixiMapView {
         const glyph = new Text({ text: cnd.icon ?? cnd.label.slice(0, 1).toUpperCase(), style: { fontFamily: "system-ui, sans-serif", fontSize: 11, fontWeight: "700", fill: theme.onTint } });
         glyph.anchor.set(0.5);
         b.addChild(glyph);
-        b.position.set((i - (shown.length - 1) / 2) * 20, 0);
+        // Colonna a sinistra del token, dall'alto in basso (vedi layoutDecor).
+        b.position.set(0, (i - (shown.length - 1) / 2) * 20);
         v.badges!.addChild(b);
       });
       v.badges.alpha = 0; // visibili solo con il puntatore sopra (vedi syncTokens)
@@ -682,7 +694,7 @@ export class PixiMapView {
     }
     if (v.badges) {
       v.badges.visible = !small;
-      v.badges.position.set(0, -rs - 12);
+      v.badges.position.set(-rs - 14, 0);
     }
     if (v.effectBadge) v.effectBadge.position.set(-rs * 0.7, -rs * 0.7);
     const icon = v.decor.getChildByLabel("hidden-icon");
@@ -690,7 +702,7 @@ export class PixiMapView {
     const nb = v.decor.getChildByLabel("number-badge");
     if (nb) {
       nb.visible = !small;
-      nb.position.set(-rs * 0.72, -rs * 0.72);
+      nb.position.set(rs + 14, 0);
     }
   }
 
@@ -762,6 +774,7 @@ export class PixiMapView {
     }
 
     this.drawSelection(s, cell);
+    this.syncPropPreview(scene);
     this.drawCells(s);
     if (this.drawShapes(scene, s, cell)) animating = true;
     if (this.drawPulses(s, cell, now)) animating = true;
@@ -896,6 +909,11 @@ export class PixiMapView {
       }
       case "line":
         return { x: (shape.x1 + shape.x2) / 2, y: (shape.y1 + shape.y2) / 2 - cell * 0.6 };
+      case "arrow": {
+        // Accanto alla punta, sopra la cella.
+        const tip = arrowPoints(shape).at(-1)!;
+        return { x: tip.x, y: tip.y - cell * 0.6 };
+      }
       default:
         return { x: 0, y: 0 };
     }
@@ -916,14 +934,23 @@ export class PixiMapView {
       g.stroke({ width: 3 / scale, color, alpha: 0.95 * alpha });
       for (const p of pts) g.circle(p.x, p.y, 5 / scale).fill({ color, alpha });
     } else if (shape.kind === "arrow") {
-      const dx = shape.x2 - shape.x1;
-      const dy = shape.y2 - shape.y1;
+      // Freccia lungo il percorso (centri di cella) o, senza percorso, sul segmento fra i due estremi.
+      const pts = arrowPoints(shape);
+      const tip = pts[pts.length - 1]!;
+      const before = pts[pts.length - 2]!;
+      const dx = tip.x - before.x;
+      const dy = tip.y - before.y;
       const len = Math.hypot(dx, dy) || 1;
       const ux = dx / len;
       const uy = dy / len;
       const head = Math.min(len * 0.5, 18 / scale);
-      g.moveTo(shape.x1, shape.y1).lineTo(shape.x2 - ux * head * 0.6, shape.y2 - uy * head * 0.6).stroke({ width: 4 / scale, color, alpha: 0.9 * alpha });
-      g.poly([shape.x2, shape.y2, shape.x2 - ux * head - uy * head * 0.55, shape.y2 - uy * head + ux * head * 0.55, shape.x2 - ux * head + uy * head * 0.55, shape.y2 - uy * head - ux * head * 0.55]).fill({ color, alpha });
+      g.moveTo(pts[0]!.x, pts[0]!.y);
+      for (let i = 1; i < pts.length - 1; i++) g.lineTo(pts[i]!.x, pts[i]!.y);
+      g.lineTo(tip.x - ux * head * 0.6, tip.y - uy * head * 0.6).stroke({ width: 4 / scale, color, alpha: 0.9 * alpha });
+      g.poly([tip.x, tip.y, tip.x - ux * head - uy * head * 0.55, tip.y - uy * head + ux * head * 0.55, tip.x - ux * head + uy * head * 0.55, tip.y - uy * head - ux * head * 0.55]).fill({ color, alpha });
+    } else if (shape.kind === "ghost") {
+      // Spettro: dov'era il token. Tratteggio leggero e riempimento appena visibile, niente animazione.
+      g.circle(shape.x, shape.y, shape.radius).fill({ color, alpha: 0.18 * alpha }).stroke({ width: 2 / scale, color, alpha: 0.7 * alpha });
     } else if (shape.kind === "ping") {
       const r = cell * (0.3 + 0.5 * phase);
       g.circle(shape.x, shape.y, cell * 0.12).fill({ color, alpha });
@@ -998,6 +1025,76 @@ export class PixiMapView {
         hg.roundRect(rs.x - 8, rs.y - 8, 16, 16, 4).fill(th.tint).stroke({ width: 2, color: th.onTint });
       }
     }
+    this.drawPropHandles();
     void scale;
+  }
+
+  /** Disegna le celle di terreno difficile (riferimento o griglia cambiati). */
+  private syncTerrain(scene: MapScene) {
+    const grid = `${scene.grid.cellSize}|${scene.grid.offsetX}|${scene.grid.offsetY}`;
+    if (scene.difficult === this.terrainRef && scene.light === this.lightRef && grid === this.terrainGrid) return;
+    this.terrainRef = scene.difficult;
+    this.lightRef = scene.light;
+    this.terrainGrid = grid;
+    const g = this.terrainGfx;
+    g.clear();
+    const cells = scene.difficult ?? [];
+    const { cellSize, offsetX, offsetY } = scene.grid;
+    for (let i = 0; i + 1 < cells.length; i += 2) {
+      const x = offsetX + cells[i]! * cellSize;
+      const y = offsetY + cells[i + 1]! * cellSize;
+      g.rect(x, y, cellSize, cellSize).fill({ color: TERRAIN_COLOR, alpha: TERRAIN_ALPHA }).stroke({ width: 1, color: TERRAIN_COLOR, alpha: 0.6 });
+    }
+    // Luce per area (solo GM): penombra e buio, ciascuno col suo colore (vedi lightColors.ts).
+    const light = scene.light;
+    if (light) {
+      const lg = light.geometry;
+      for (const [runs, level] of [[light.dim, "dim"], [light.dark, "dark"]] as const) {
+        for (let i = 0; i + 2 < runs.length; i += 3) {
+          const r = runs[i]!;
+          const a = runs[i + 1]!;
+          const b = runs[i + 2]!;
+          g.rect(lg.offsetX + a * lg.cellSize, lg.offsetY + r * lg.cellSize, (b - a) * lg.cellSize, lg.cellSize).fill({ color: LIGHT_COLORS[level], alpha: LIGHT_ALPHA[level] });
+        }
+      }
+    }
+    this.requestRender();
+  }
+
+  /** Mostra l'anteprima di un oggetto in modifica: il layer lo disegna nella posizione/forma provvisoria. */
+  private syncPropPreview(scene: MapScene) {
+    const pv = this.c.propPreview;
+    const key = pv ? JSON.stringify(pv) : "";
+    if (key === this.propPreviewKey) return;
+    this.propPreviewKey = key;
+    if (!pv) {
+      this.propLayer.sync(scene);
+      return;
+    }
+    const { id, ...patch } = pv;
+    this.propLayer.sync({ ...scene, objects: (scene.objects ?? []).map((o) => (o.id === id ? { ...o, ...patch } : o)) });
+  }
+
+  /** Contorno e maniglie (rotazione in alto, ridimensionamento in basso a destra) dell'oggetto selezionato. */
+  private drawPropHandles() {
+    const g = this.propGfx;
+    g.clear();
+    const h = this.c.propHandles();
+    if (!h) return;
+    const base = this.c.scene?.objects?.find((o) => o.id === h.propId);
+    if (!base) return;
+    const pv = this.c.propPreview?.id === h.propId ? { ...base, ...this.c.propPreview } : base;
+    const a = (pv.rotation * Math.PI) / 180;
+    const hw = pv.width / 2;
+    const hh = pv.height / 2;
+    const at = (lx: number, ly: number) => this.toScreen({ x: pv.x + lx * Math.cos(a) - ly * Math.sin(a), y: pv.y + lx * Math.sin(a) + ly * Math.cos(a) });
+    const corners = [at(-hw, -hh), at(hw, -hh), at(hw, hh), at(-hw, hh)];
+    g.poly(corners.flatMap((q) => [q.x, q.y]), true).stroke({ width: 1.5, color: this.theme.tint, alpha: 0.9 });
+    const top = at(0, -hh);
+    const rot = this.toScreen(h.rotate);
+    const rs = this.toScreen(h.resize);
+    g.moveTo(top.x, top.y).lineTo(rot.x, rot.y).stroke({ width: 1.5, color: this.theme.tint, alpha: 0.8 });
+    g.circle(rot.x, rot.y, 9).fill(this.theme.tint).stroke({ width: 2, color: this.theme.onTint });
+    g.roundRect(rs.x - 8, rs.y - 8, 16, 16, 4).fill(this.theme.tint).stroke({ width: 2, color: this.theme.onTint });
   }
 }

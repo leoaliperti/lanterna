@@ -1,4 +1,4 @@
-import type { FogShape } from "@lanterna/shared";
+import type { FogShape, LightLevel } from "@lanterna/shared";
 import { CellPath, circleShape, polygonShape, previewRuns, rectShape, type FogBrush, type FogMode } from "../fog/fogLogic";
 import { clampToMap, hitWall, moveEndpointPatch, snapVertex, type WallLike, type WallSnap } from "../fog/wallLogic";
 import type { MapHandlers, MapScene, Point } from "./types";
@@ -13,6 +13,8 @@ export type WallMode = "draw" | "door" | "edit" | "erase";
 
 export interface FogPreview {
   mode: FogMode;
+  /** Strumento luce: il livello dipinto (la forma si colora come la luce, non come la nebbia). */
+  light?: LightLevel;
   /** Celle che verrebbero rivelate/coperte (terne canoniche). */
   runs: number[];
   shape: FogShape | null;
@@ -58,6 +60,11 @@ type Active =
 export class DrawTools {
   fogBrush: FogBrush = "rect";
   fogMode: FogMode = "reveal";
+  /** Strumento luce: le forme vanno a `onLightShape` col livello scelto (anche senza nebbia). */
+  light = false;
+  lightLevel: LightLevel = "dark";
+  /** Lo strumento è il terreno difficile: le forme vanno a `onTerrainShape`, non alla nebbia. */
+  terrain = false;
   wallMode: WallMode = "draw";
   fogPreview: FogPreview | null = null;
   wallPreview: WallPreview | null = null;
@@ -117,6 +124,12 @@ export class DrawTools {
     this.ctx.invalidate();
   }
 
+  setLightLevel(level: LightLevel) {
+    this.lightLevel = level;
+    if (this.fogPreview) this.fogPreview = { ...this.fogPreview, light: level };
+    this.ctx.invalidate();
+  }
+
   setWallMode(mode: WallMode) {
     if (mode === this.wallMode) return;
     this.wallMode = mode;
@@ -126,7 +139,7 @@ export class DrawTools {
   /** Dati cambiati: il muro selezionato potrebbe non esistere piu'. */
   sync() {
     if (this.selectedWall && !this.walls().some((w) => w.id === this.selectedWall)) this.select(null);
-    if (!this.scene?.fog && (this.fogPreview || this.polygon.length)) this.cancel();
+    if (!this.scene?.fog && !this.light && (this.fogPreview || this.polygon.length)) this.cancel();
   }
 
   select(id: string | null) {
@@ -208,7 +221,7 @@ export class DrawTools {
   }
 
   private beginFog(e: DrawPointer, m: Point): boolean {
-    if (!this.scene?.fog || !this.geometry()) return false;
+    if ((!this.scene?.fog && !this.light) || !this.geometry()) return false;
     const startScreen = { x: e.x, y: e.y };
     if (this.fogBrush === "polygon") {
       this.active = { kind: "polygon", id: e.id, startScreen };
@@ -238,14 +251,20 @@ export class DrawTools {
     const shape = this.shapeFor(a, m, e);
     if (!g || !shape) return;
     const { w, h } = this.fogSize();
-    this.fogPreview = { mode: this.fogMode, runs: previewRuns(shape, g, w, h), shape, vertices: [], cursor: null };
+    this.fogPreview = { mode: this.fogMode, runs: previewRuns(shape, g, w, h), shape, vertices: [], cursor: null, ...(this.light ? { light: this.lightLevel } : {}) };
     this.ctx.invalidate();
   }
 
   private endFog(a: Extract<Active, { kind: "fog" }>, m: Point, e: { alt?: boolean }) {
     const shape = this.shapeFor(a, m, e);
     this.fogPreview = null;
-    if (shape) this.ctx.handlers().onFogShape?.(shape, this.fogMode);
+    if (shape) this.emitShape(shape);
+  }
+
+  private emitShape(shape: FogShape) {
+    if (this.light) this.ctx.handlers().onLightShape?.(shape, this.lightLevel);
+    else if (this.terrain) this.ctx.handlers().onTerrainShape?.(shape, this.fogMode);
+    else this.ctx.handlers().onFogShape?.(shape, this.fogMode);
   }
 
   private polygonPreview(m: Point, e: { alt?: boolean }) {
@@ -255,7 +274,7 @@ export class DrawTools {
     const pts = [...this.polygon, cursor];
     const shape = polygonShape(pts);
     const { w, h } = this.fogSize();
-    this.fogPreview = { mode: this.fogMode, runs: shape ? previewRuns(shape, g, w, h) : [], shape, vertices: [...this.polygon], cursor };
+    this.fogPreview = { mode: this.fogMode, runs: shape ? previewRuns(shape, g, w, h) : [], shape, vertices: [...this.polygon], cursor, ...(this.light ? { light: this.lightLevel } : {}) };
     this.ctx.invalidate();
   }
 
@@ -294,7 +313,7 @@ export class DrawTools {
     this.lastTap = null;
     this.ctx.invalidate();
     if (!shape) return false;
-    this.ctx.handlers().onFogShape?.(shape, this.fogMode);
+    this.emitShape(shape);
     return true;
   }
 

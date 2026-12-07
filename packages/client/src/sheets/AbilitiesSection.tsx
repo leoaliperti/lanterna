@@ -82,6 +82,10 @@ export function SkillsSection({ derived, roller, query }: SectionProps) {
     return <EmptyState icon={<Dices size={28} />} title="Nessuna abilità" description="Nessuna abilità corrisponde alla ricerca." />;
   }
   return (
+    <div className="s-stack">
+      <p className="t-footnote a-muted">
+        Bonus di competenza <strong>+{derived.proficiencyBonus}</strong>: con la competenza si aggiunge una volta, con l'esperto due volte.
+      </p>
     <List aria-label="Abilità" footer="Tocca un'abilità per tirare. Il vantaggio o lo svantaggio vengono dalle condizioni.">
       {list.map((s) => {
         const sk = derived.skills[s];
@@ -97,5 +101,6 @@ export function SkillsSection({ derived, roller, query }: SectionProps) {
         );
       })}
     </List>
+    </div>
   );
 }

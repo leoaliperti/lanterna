@@ -10,7 +10,7 @@ import { createSheet, sheetErrorMessage } from "./sheetsApi";
 import { useSheets } from "./SheetsProvider";
 import { FormManager } from "../forms/FormManager";
 
-type Filter = "all" | "pc" | "monster";
+type Filter = "all" | "pc" | "npc" | "monster";
 
 export interface SheetsPanelProps {
   /** Chiamato dopo l'apertura di una scheda (su telefono chiude il pannello laterale). */
@@ -29,7 +29,7 @@ export function SheetsPanel({ onOpened }: SheetsPanelProps) {
   const toast = useToast();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
-  const [creating, setCreating] = useState<"pc" | "monster-library" | null>(null);
+  const [creating, setCreating] = useState<"pc" | "npc" | "monster-library" | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [name, setName] = useState("");
   const [owner, setOwner] = useState("none");
@@ -74,6 +74,11 @@ export function SheetsPanel({ onOpened }: SheetsPanelProps) {
           Nuovo personaggio
         </Button>
         {isGm ? (
+          <Button size="sm" variant="gray" icon={<Plus size={16} />} onClick={() => setCreating("npc")}>
+            NPC
+          </Button>
+        ) : null}
+        {isGm ? (
           <Button size="sm" variant="gray" icon={<Skull size={16} />} onClick={() => setCreating("monster-library")}>
             Mostro
           </Button>
@@ -94,6 +99,7 @@ export function SheetsPanel({ onOpened }: SheetsPanelProps) {
           options={[
             { value: "all", label: "Tutte" },
             { value: "pc", label: "Personaggi" },
+            { value: "npc", label: "NPC" },
             { value: "monster", label: "Mostri" }
           ]}
         />
@@ -136,7 +142,7 @@ export function SheetsPanel({ onOpened }: SheetsPanelProps) {
         </List>
       )}
 
-      <Sheet open={creating === "pc"} onOpenChange={(o) => !o && setCreating(null)} title="Nuovo personaggio">
+      <Sheet open={creating === "pc" || creating === "npc"} onOpenChange={(o) => !o && setCreating(null)} title={creating === "npc" ? "Nuovo NPC" : "Nuovo personaggio"}>
         <form
           className="s-form"
           onSubmit={(e) => {
@@ -144,15 +150,15 @@ export function SheetsPanel({ onOpened }: SheetsPanelProps) {
             if (!name.trim() || busy) return;
             void run(() =>
               createSheet(campaignId, {
-                kind: "pc",
-                doc: blankDoc(name.trim()),
-                ...(isGm && owner !== "none" ? { ownerUserId: owner } : {})
+                kind: creating === "npc" ? "npc" : "pc",
+                doc: blankDoc(name.trim(), creating === "npc" ? "npc" : "pc"),
+                ...(isGm && creating === "pc" && owner !== "none" ? { ownerUserId: owner } : {})
               })
             );
           }}
         >
           <TextField label="Nome del personaggio" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} required autoFocus />
-          {isGm ? (
+          {isGm && creating === "pc" ? (
             <Picker
               label="Giocatore proprietario"
               value={owner}

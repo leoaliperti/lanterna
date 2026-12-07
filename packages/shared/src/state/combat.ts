@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { DamageTypeSchema } from "../rules5e/damage.js";
 import { IdSchema, LIMITS } from "./limits.js";
+import { GameTimeSchema } from "./effect-time.js";
 
 /**
  * Combattimento (M7): iniziativa, effetti temporanei, gruppi di token e azioni di gruppo.
@@ -40,11 +42,20 @@ export const EffectInputSchema = z.strictObject({
   turnOf: IdSchema.nullable(),
   /** Segreto: lo vede solo il GM (come le note). */
   secret: z.boolean(),
+  /**
+   * Durata in minuti di gioco, solo fuori dal combattimento (con `remaining` = null). Il server la
+   * trasforma in `until` (istante di scadenza sull'orologio della campagna) e non la salva.
+   */
+  minutes: z.number().int().min(1).max(LIMITS.maxEffectMinutes).optional(),
 });
 export type EffectInput = z.infer<typeof EffectInputSchema>;
 
 /** Effetto salvato nel token: in più ricorda se la condizione l'ha aggiunta lui (e quindi la toglie alla scadenza). */
-export const EffectSchema = EffectInputSchema.extend({ addedCondition: z.boolean() });
+export const EffectSchema = EffectInputSchema.omit({ minutes: true }).extend({
+  addedCondition: z.boolean(),
+  /** Scadenza fuori dal combattimento, sull'orologio di gioco. */
+  until: GameTimeSchema.optional(),
+});
 export type Effect = z.infer<typeof EffectSchema>;
 
 export const EffectsSchema = z
@@ -63,6 +74,8 @@ export const EffectViewSchema = z.strictObject({
   secret: z.boolean().optional(),
   /** Solo GM. */
   turnOf: IdSchema.nullable().optional(),
+  /** Scadenza fuori dal combattimento (visibile a tutti: è tempo di gioco). */
+  until: GameTimeSchema.optional(),
 });
 export type EffectView = z.infer<typeof EffectViewSchema>;
 
@@ -96,6 +109,9 @@ export const ParticipantSchema = z
     initiative: InitiativeSchema.nullable(),
     hidden: z.boolean(),
     hideInitiative: z.boolean(),
+    /** Facoltativi: movimento già fatto in questo turno (celle) e scatto attivo. Si azzerano all'inizio del turno. */
+    moved: z.number().min(0).max(LIMITS.sceneMaxSize).optional(),
+    dashed: z.boolean().optional(),
   })
   .refine((p) => p.tokenId !== null || p.name !== null, { message: "una voce libera ha bisogno del nome" });
 export type Participant = z.infer<typeof ParticipantSchema>;
@@ -142,6 +158,9 @@ export const ParticipantViewSchema = z.strictObject({
   hidden: z.boolean().optional(),
   /** Solo GM. */
   hideInitiative: z.boolean().optional(),
+  /** Movimento già fatto in questo turno (celle) e scatto attivo: li vede tutti (il token si è mosso davanti a tutti). */
+  moved: z.number().optional(),
+  dashed: z.boolean().optional(),
 });
 export type ParticipantView = z.infer<typeof ParticipantViewSchema>;
 
@@ -234,7 +253,7 @@ export const GroupPatchSchema = z
   .refine((p) => Object.keys(p).length > 0, { message: "patch vuota" });
 export type GroupPatch = z.infer<typeof GroupPatchSchema>;
 
-const TokenKindEnum = z.enum(["pc", "monster", "object"]);
+const TokenKindEnum = z.enum(["pc", "npc", "monster", "object"]);
 
 /** Chi colpisce un'azione di gruppo, oppure cosa si seleziona. */
 export const TokenTargetSchema = z.discriminatedUnion("kind", [
@@ -257,7 +276,14 @@ const hpAmount = z.number().int().min(0).max(LIMITS.hpMax);
 const offset = z.number().min(-LIMITS.sceneMaxSize).max(LIMITS.sceneMaxSize);
 
 export const GroupActionSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("damage"), amount: hpAmount, critical: z.boolean().optional() }),
+  z.strictObject({
+    kind: z.literal("damage"),
+    amount: hpAmount,
+    critical: z.boolean().optional(),
+    /** Facoltativo: tipo di danno (resistenze e vulnerabilita del token) e, per i fisici, se e magico. */
+    damageType: DamageTypeSchema.optional(),
+    magical: z.boolean().optional(),
+  }),
   z.strictObject({ kind: z.literal("heal"), amount: hpAmount }),
   z.strictObject({ kind: z.literal("tempHp"), amount: hpAmount }),
   z.strictObject({ kind: z.literal("addCondition"), condition: EffectConditionSchema }),

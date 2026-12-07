@@ -9,7 +9,7 @@ import {
   type UpdateSheetRequest,
 } from "@lanterna/shared";
 import { requireSession } from "../auth/session.js";
-import { campaignExists, loadMembers } from "../campaigns/store.js";
+import { campaignRoleOf, loadMembers } from "../campaigns/store.js";
 import type { Hub } from "../realtime/hub.js";
 import {
   canView,
@@ -17,8 +17,8 @@ import {
   deleteSheet,
   getRow,
   insertSheet,
-  isMember,
   listSheets,
+  readDoc,
   recordOf,
   tokenLinkedTo,
   updateSheet,
@@ -64,15 +64,15 @@ function parseDoc(input: unknown): Parsed {
  *   nemmeno l'esistenza è rivelata. Non membro: 404 sulla campagna.
  * - Il legame con il token non viene mai inviato ai giocatori (il token potrebbe essere nascosto).
  */
-export async function sheetRoutes(app: FastifyInstance, hub: Hub) {
+export async function sheetRoutes(app: FastifyInstance, hub: Hub, options: { onDeleted?: (sheetId: string) => Promise<void> } = {}) {
   const db = app.database.db;
 
   /** Chi è e se può entrare nella campagna; altrimenti risponde 404 (campagna inesistente). */
   async function enter(request: { session: { user: { id: string; role: string } } | null }, reply: FastifyReply, campaignId: string): Promise<Viewer | null> {
     const user = request.session!.user;
-    const isGm = user.role === "admin";
-    const ok = isGm ? await campaignExists(db, campaignId) : await isMember(db, campaignId, user.id);
-    if (!ok) {
+    const role = await campaignRoleOf(db, campaignId, user.id);
+    const isGm = role === "gm";
+    if (role === null) {
       void reply.code(404).send({ error: "Campagna inesistente" });
       return null;
     }
@@ -81,6 +81,8 @@ export async function sheetRoutes(app: FastifyInstance, hub: Hub) {
 
   const notFound = (reply: FastifyReply) => reply.code(404).send({ error: "Scheda inesistente" });
   const forbidden = (reply: FastifyReply, message: string) => reply.code(403).send({ error: message, code: "FORBIDDEN" });
+  /** Condizioni e esaurimento: li decide il GM (la scheda del giocatore non li cambia). */
+  const conditionsKey = (doc: SheetDoc) => JSON.stringify([doc.sheet.conditions, doc.sheet.exhaustion]);
   const invalid = (reply: FastifyReply, issues: { path: string; message: string }[]) =>
     reply.code(400).send({ error: "Scheda non valida", code: "INVALID", issues });
 
@@ -134,7 +136,7 @@ export async function sheetRoutes(app: FastifyInstance, hub: Hub) {
           type: "object",
           additionalProperties: false,
           required: ["kind", "doc"],
-          properties: { kind: { type: "string", enum: ["pc", "monster"] }, doc: { type: "object" }, ownerUserId: nullableId, tokenId: nullableId },
+          properties: { kind: { type: "string", enum: ["pc", "npc", "monster"] }, doc: { type: "object" }, ownerUserId: nullableId, tokenId: nullableId },
         },
       },
     },
@@ -155,9 +157,12 @@ export async function sheetRoutes(app: FastifyInstance, hub: Hub) {
       }
       const parsed = parseDoc(body.doc);
       if (!parsed.ok) return invalid(reply, parsed.issues);
+      if (!viewer.isGm && (parsed.doc.sheet.conditions.length > 0 || parsed.doc.sheet.exhaustion > 0)) {
+        return forbidden(reply, "Solo il GM imposta le condizioni");
+      }
 
       const ownerUserId = viewer.isGm ? (body.ownerUserId ?? null) : viewer.userId;
-      if (body.kind === "monster" && ownerUserId) return invalid(reply, [{ path: "ownerUserId", message: "Un mostro non ha un proprietario" }]);
+      if (body.kind !== "pc" && ownerUserId) return invalid(reply, [{ path: "ownerUserId", message: "Un PNG o un mostro non ha un proprietario" }]);
       if (ownerUserId && viewer.isGm && !(await ownerOk(campaignId, ownerUserId))) {
         return invalid(reply, [{ path: "ownerUserId", message: "Il proprietario deve essere un giocatore della campagna" }]);
       }
@@ -201,6 +206,9 @@ export async function sheetRoutes(app: FastifyInstance, hub: Hub) {
       if (body.doc !== undefined) {
         const parsed = parseDoc(body.doc);
         if (!parsed.ok) return invalid(reply, parsed.issues);
+        if (!viewer.isGm && conditionsKey(parsed.doc) !== conditionsKey(readDoc(row))) {
+          return forbidden(reply, "Solo il GM cambia le condizioni");
+        }
         doc = parsed.doc;
       }
       if (body.ownerUserId) {
@@ -241,6 +249,7 @@ export async function sheetRoutes(app: FastifyInstance, hub: Hub) {
       if (!row || !canView(row, viewer)) return notFound(reply);
       if (!viewer.isGm) return forbidden(reply, "Solo il GM elimina le schede");
       await deleteSheet(db, campaignId, row.id);
+      await options.onDeleted?.(row.id);
       return reply.code(204).send();
     },
   );

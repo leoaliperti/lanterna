@@ -96,10 +96,10 @@
 .a-dotwrap { position: relative; display: inline-grid; }
 .a-dot { position: absolute; top: -0.125rem; right: -0.25rem; width: 0.625rem; height: 0.625rem; border-radius: var(--radius-full); background: var(--red-solid); box-shadow: 0 0 0 2px var(--bg); }
 
-/* Overlay dei dadi: sopra la mappa, mai sul puntatore */
+/* Overlay dei dadi: sopra la mappa e sopra gli sheet modali (la scheda), mai sul puntatore */
 .a-dice-overlay {
   position: absolute; left: 50%; bottom: calc(max(var(--space-6), var(--safe-bottom)) + var(--hit-min));
-  translate: -50% 0; z-index: var(--z-bar);
+  translate: -50% 0; z-index: calc(var(--z-sheet) + 1);
   width: min(34rem, calc(100% - var(--space-6)));
   pointer-events: none; user-select: none;
   --lanterna-dice-height: 24rem; --lanterna-surface: transparent; --lanterna-border: transparent; --lanterna-text: var(--label);

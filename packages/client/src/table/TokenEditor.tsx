@@ -23,8 +23,13 @@ export interface TokenEditorProps {
   tokenId: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Il GM vuole aggiungere un effetto temporaneo al token (chi apre l'editor lo chiude e apre il modulo dell'effetto). */
-  onAddEffect?: (tokenId: string) => void;
+  /**
+   * Il GM vuole aggiungere un effetto temporaneo al token (chi apre l'editor lo chiude e apre il modulo dell'effetto).
+   * Con `conditionId` il modulo parte con quella condizione già scelta (clic su una condizione).
+   */
+  onAddEffect?: (tokenId: string, conditionId?: string) => void;
+  /** Salvare nella libreria: solo admin globale (il server risponde 403 agli altri). */
+  canEditLibrary?: boolean;
 }
 
 const NO_OWNER = "__none__";
@@ -39,15 +44,16 @@ const SHAPE_OPTIONS = [
 
 const KIND_OPTIONS = [
   { value: "pc", label: "Personaggio" },
+  { value: "npc", label: "NPC" },
   { value: "monster", label: "Mostro" },
   { value: "object", label: "Oggetto" }
 ] as const;
 
 /**
- * Scheda del token. Il GM modifica tutto; il giocatore proprietario solo le condizioni (e vede la
+ * Scheda del token. Il GM modifica tutto; il giocatore proprietario la vede soltanto (e vede la
  * propria vita se il server gliel'ha inviata). Il server rifiuta comunque cio' che non spetta.
  */
-export function TokenEditor({ view, scene, tokenId, open, onOpenChange, onAddEffect }: TokenEditorProps) {
+export function TokenEditor({ view, scene, tokenId, open, onOpenChange, onAddEffect, canEditLibrary = false }: TokenEditorProps) {
   const { run } = useCommands();
   const toast = useToast();
   const token = useMemo(() => (tokenId ? (view.tokens.find((t) => t.id === tokenId) ?? null) : null), [view.tokens, tokenId]);
@@ -154,7 +160,7 @@ export function TokenEditor({ view, scene, tokenId, open, onOpenChange, onAddEff
   const unit = scene?.scale.unit ?? "unita'";
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title={title}>
+    <Sheet open={open} onOpenChange={onOpenChange} title={title} onDone={() => void submit()}>
       <form
         className="a-form"
         noValidate
@@ -273,7 +279,13 @@ export function TokenEditor({ view, scene, tokenId, open, onOpenChange, onAddEff
                   type="button"
                   className="a-chip"
                   aria-pressed={on}
-                  onClick={() => toggleCondition(c.id, c.name)}
+                  onClick={() =>
+                    // Il GM aggiunge una condizione tramite un effetto (durata o senza scadenza); per toglierla
+                    // basta il chip. L'esaurimento ha un livello: resta sull'editor.
+                    fields.all && token && !on && c.id !== "exhaustion" && onAddEffect
+                      ? onAddEffect(token.id, c.id)
+                      : toggleCondition(c.id, c.name)
+                  }
                 >
                   <ConditionIcon id={c.id} size={16} />
                   <span>{c.name}{on && c.id === "exhaustion" ? ` ${draft.conditions.find((x) => x.id === "exhaustion")?.level ?? 1}` : ""}</span>
@@ -306,7 +318,7 @@ export function TokenEditor({ view, scene, tokenId, open, onOpenChange, onAddEff
               Elimina
             </Button>
           ) : null}
-          {!creating && fields.all ? (
+          {canEditLibrary && !creating && fields.all ? (
             <Menu
               label="Salva nella libreria"
               placement="top-start"

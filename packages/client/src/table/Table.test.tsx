@@ -187,18 +187,14 @@ describe("tavolo del giocatore", () => {
     expect(document.body.textContent).not.toContain("segreto del GM");
   });
 
-  it("il proprietario puo' cambiare solo le condizioni del proprio token", async () => {
+  it("il proprietario vede il proprio token ma le condizioni sono del GM: chip disabilitati", async () => {
     const u = userEvent.setup();
     mount(luca);
     await u.click(await panelFind("pg-luca"));
     const dialog = await screen.findByRole("dialog", { name: /Condizioni di pg-luca/ });
     expect(within(dialog).queryByLabelText("Nome")).toBeNull();
     expect(within(dialog).queryByLabelText(/Note del GM/)).toBeNull();
-    await u.click(within(dialog).getByRole("button", { name: "Avvelenato" }));
-    await u.click(within(dialog).getByRole("button", { name: "Salva" }));
-    const sent = sentOf("command").at(-1) as { command: { patch: { conditions: Array<{ id: string }> } } };
-    expect(Object.keys((sent.command as { patch: object }).patch)).toEqual(["conditions"]);
-    expect(sent.command.patch.conditions.map((c) => c.id)).toEqual(["prone", "poisoned"]);
+    expect((within(dialog).getByRole("button", { name: "Avvelenato" }).closest("fieldset") as HTMLFieldSetElement).disabled).toBe(true);
   });
 
   it("un token altrui non apre la scheda", async () => {

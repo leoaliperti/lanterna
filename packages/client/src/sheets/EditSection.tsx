@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Link2, Plus, Trash2 } from "lucide-react";
-import { ABILITIES, SKILLS, SKILL_ABILITY, skillProficiency, type Ability, type ClassEntry, type Proficiency, type Skill, type TokenView } from "@lanterna/shared";
+import { ABILITIES, LIMITS, SKILLS, SKILL_ABILITY, isPhysicalDamage, skillProficiency, type Ability, type ClassEntry, type DamageEntry, type Skill, type TokenView } from "@lanterna/shared";
 import { Alert, Banner, Button, IconButton, Picker, TextField, Toggle } from "../ui";
 import { NumInput, type SectionProps } from "./fields";
-import { ABILITY_LABEL, ABILITY_SHORT, CASTER_LABEL, SIZE_LABEL, SKILL_LABEL, SKILL_PROFICIENCY_OPTIONS, patchSheet } from "./sheetLogic";
+import { ABILITY_LABEL, ABILITY_SHORT, CASTER_LABEL, DAMAGE_LABEL, DAMAGE_OPTIONS, SIZE_LABEL, SKILL_LABEL, patchSheet } from "./sheetLogic";
 
 export interface EditSectionProps extends SectionProps {
   isGm: boolean;
@@ -128,16 +128,19 @@ export function EditSection(props: EditSectionProps) {
           Competenze nelle abilità
         </h3>
         <div className="s-grid2">
-          {(SKILLS as readonly Skill[]).map((k) => (
-            <Picker
-              key={k}
-              label={`${SKILL_LABEL[k]} (${ABILITY_SHORT[SKILL_ABILITY[k]]})`}
-              showLabel
-              value={skillProficiency(s.skills[k])}
-              onValueChange={(v: Proficiency) => change((d) => patchSheet(d, { skills: { ...d.sheet.skills, [k]: v } }))}
-              options={[...SKILL_PROFICIENCY_OPTIONS]}
-            />
-          ))}
+          {(SKILLS as readonly Skill[]).map((k) => {
+            const p = skillProficiency(s.skills[k]);
+            const setSkill = (v: "none" | "proficient" | "expertise") => change((d) => patchSheet(d, { skills: { ...d.sheet.skills, [k]: v } }));
+            return (
+              <div key={k} className="s-form">
+                <span className="t-subhead">
+                  {SKILL_LABEL[k]} ({ABILITY_SHORT[SKILL_ABILITY[k]]})
+                </span>
+                <Toggle label="Competente" checked={p !== "none"} onCheckedChange={(on) => setSkill(on ? "proficient" : "none")} />
+                <Toggle label="Esperto (bonus doppio)" checked={p === "expertise"} disabled={p === "none"} onCheckedChange={(on) => setSkill(on ? "expertise" : "proficient")} />
+              </div>
+            );
+          })}
         </div>
       </section>
 
@@ -157,14 +160,59 @@ export function EditSection(props: EditSectionProps) {
         </h3>
         <div className="s-grid2">
           <NumInput label="Velocità base (ft)" value={s.baseSpeed} min={0} max={500} onValueChange={(n) => change((d) => patchSheet(d, { baseSpeed: n }))} />
+          <NumInput label="Scurovisione (ft)" value={s.senses.darkvision} min={0} max={LIMITS.visionMaxRange} onValueChange={(n) => change((d) => patchSheet(d, { senses: { darkvision: n } }))} />
           <NumInput label="Bonus alla CA" value={s.acBonus} min={-20} max={30} onValueChange={(n) => change((d) => patchSheet(d, { acBonus: n }))} />
           <NumInput label="Bonus all'iniziativa" value={s.initiativeBonus} min={-20} max={30} onValueChange={(n) => change((d) => patchSheet(d, { initiativeBonus: n }))} />
           <NumInput label="Bonus PF per livello" value={s.hpBonusPerLevel} min={-50} max={9999} onValueChange={(n) => change((d) => patchSheet(d, { hpBonusPerLevel: n }))} />
         </div>
         <Toggle label="Scudo" checked={s.equipment.shield} onCheckedChange={(on) => change((d) => patchSheet(d, { equipment: { ...d.sheet.equipment, shield: on } }))} />
+        {kind === "monster" ? (
+          <div className="s-row">
+            <NumInput
+              className="s-row__grow"
+              label="Bonus di competenza (statblock)"
+              value={s.proficiencyOverride ?? derived.proficiencyBonus}
+              min={0}
+              max={10}
+              helper="Dallo statblock del mostro: non si ricava dal livello."
+              onValueChange={(n) => change((d) => patchSheet(d, { proficiencyOverride: n }))}
+            />
+            {s.proficiencyOverride !== undefined ? (
+              <Button variant="gray" size="sm" onClick={() => change((d) => patchSheet(d, { proficiencyOverride: undefined }))}>
+                Dal livello
+              </Button>
+            ) : null}
+          </div>
+        ) : (
+          <p className="t-footnote a-muted">Bonus di competenza: +{derived.proficiencyBonus} (dal livello).</p>
+        )}
         <p className="t-footnote a-muted">
           PF massimi: {derived.hpMax} (media fissa dei dadi vita, Costituzione e bonus). CA: {derived.armorClass}.
         </p>
+      </section>
+
+      <section className="s-block" aria-labelledby="s-e-dmg">
+        <h3 id="s-e-dmg" className="t-headline">
+          Resistenze, immunità e vulnerabilità
+        </h3>
+        <p className="t-footnote a-muted">
+          Quando il personaggio subisce danno di un tipo a cui è resistente, il danno si dimezza (per difetto). Immunità: danno zero. Vulnerabilità: danno doppio.
+        </p>
+        <DamageListEditor
+          label="Resistenze"
+          items={s.damageResponse.resistances}
+          onChange={(next) => change((d) => patchSheet(d, { damageResponse: { ...d.sheet.damageResponse, resistances: next } }))}
+        />
+        <DamageListEditor
+          label="Immunità"
+          items={s.damageResponse.immunities}
+          onChange={(next) => change((d) => patchSheet(d, { damageResponse: { ...d.sheet.damageResponse, immunities: next } }))}
+        />
+        <DamageListEditor
+          label="Vulnerabilità"
+          items={s.damageResponse.vulnerabilities}
+          onChange={(next) => change((d) => patchSheet(d, { damageResponse: { ...d.sheet.damageResponse, vulnerabilities: next } }))}
+        />
       </section>
 
       {isGm ? (
@@ -172,7 +220,7 @@ export function EditSection(props: EditSectionProps) {
           <h3 id="s-e-gm" className="t-headline">
             <Link2 size={16} aria-hidden="true" /> Solo GM
           </h3>
-          {kind === "pc" ? (
+          {kind !== "monster" ? (
             <Picker
               showLabel
               label="Giocatore proprietario"
@@ -254,3 +302,52 @@ function ProficiencyList({ label, items, onChange }: { label: string; items: rea
     </div>
   );
 }
+
+/** Elenco di resistenze, immunità o vulnerabilità: tipo di danno e, per i fisici, "solo non magico". */
+function DamageListEditor({ label, items, onChange }: { label: string; items: readonly DamageEntry[]; onChange: (next: DamageEntry[]) => void }) {
+  const [type, setType] = useState<DamageEntry["type"]>("fire");
+  const [nonmagical, setNonmagical] = useState(false);
+  const physical = isPhysicalDamage(type);
+  const add = () => {
+    const entry: DamageEntry = { type, nonmagical: physical && nonmagical };
+    if (items.some((e) => e.type === entry.type && e.nonmagical === entry.nonmagical)) return;
+    onChange([...items, entry].slice(0, 30));
+  };
+  return (
+    <div className="s-form">
+      <span className="t-subhead">{label}</span>
+      <div className="s-row">
+        <Picker
+          className="s-row__grow"
+          showLabel
+          label={`Tipo (${label.toLowerCase()})`}
+          value={type}
+          onValueChange={(v) => setType(v as DamageEntry["type"])}
+          options={DAMAGE_OPTIONS.map((o) => ({ value: o.value as string, label: o.label }))}
+        />
+        <Button variant="gray" size="sm" icon={<Plus size={16} />} onClick={add}>
+          Aggiungi
+        </Button>
+      </div>
+      {physical ? <Toggle label="Solo danno non magico" checked={nonmagical} onCheckedChange={setNonmagical} /> : null}
+      {items.length === 0 ? <p className="t-footnote a-muted">Nessuna voce.</p> : null}
+      <ul className="s-list-plain" aria-label={label}>
+        {items.map((e) => (
+          <li key={`${e.type}-${e.nonmagical}`} className="s-chip-row">
+            <span>
+              {DAMAGE_LABEL[e.type]}
+              {e.nonmagical ? " (non magico)" : ""}
+            </span>
+            <IconButton
+              label={`Rimuovi ${DAMAGE_LABEL[e.type]}${e.nonmagical ? " non magico" : ""}`}
+              icon={<Trash2 size={16} />}
+              variant="plain"
+              onClick={() => onChange(items.filter((x) => x !== e))}
+            />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+

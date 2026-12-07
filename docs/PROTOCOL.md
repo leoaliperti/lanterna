@@ -217,7 +217,7 @@ Tutte le rotte verificano sessione e ruolo lato server (`requireSession`, `requi
 | `POST /uploads/map`, `POST /uploads/token` | admin | multipart con un solo file |
 | `GET /assets/:uuid.:ext` | autenticato | file caricato; 404 ai giocatori per una mappa usata da una scena con nebbia (M6) |
 | `GET /campaigns/:id/scenes/:sceneId/tiles/:col/:row` | GM; giocatore membro, scena attiva con nebbia, tessera almeno in parte rivelata | tessera della mappa mascherata per l'utente; ogni rifiuto = stesso 404 (vedi [docs/FOG.md](FOG.md)). M9: `?viewAs=<userId>` = la tessera come la riceve quel membro, solo GM della campagna (giocatore verso un altro: 403; verso se stesso: come senza parametro) |
-| `GET /campaigns/:id/log` `?format=json\|text&since=<ms>` | admin: tutto; giocatore membro: solo ciò che vedeva | log di sessione (vedi "Chat e dadi") |
+| `GET /campaigns/:id/log` `?format=json\|text&since=<ms>` | GM della campagna: tutto; giocatore membro: solo ciò che vedeva | log di sessione (vedi "Chat e dadi") |
 
 Lo schema ammette più campagne per istanza (oggi se ne usa una).
 
@@ -383,7 +383,7 @@ Dettagli e regole in `docs/COMBAT.md`.
 
 ## Esportazione e importazione di campagna, libreria di token (M10, REST)
 
-Nessun cambiamento a protocollo WebSocket e stato condiviso: sono risorse REST **solo admin** (403 al giocatore, verificato prima di leggere il corpo). Tipi in `packages/shared/src/campaignIo.ts` e `library.ts`; server in `packages/server/src/archive/` e `library/`. La nuova campagna importata riparte con **epoca nuova e versione 0**: i client collegati ad altre campagne non ricevono nulla, chi apre la nuova riceve uno `snapshot`.
+Nessun cambiamento a protocollo WebSocket e stato condiviso: sono risorse REST: l'esportazione è del **GM di quella campagna** (`requireCampaignGm`, 403 agli altri, 404 se la campagna non esiste), l'importazione e la libreria sono **solo admin** (403 al giocatore, verificato prima di leggere il corpo). Tipi in `packages/shared/src/campaignIo.ts` e `library.ts`; server in `packages/server/src/archive/` e `library/`. La nuova campagna importata riparte con **epoca nuova e versione 0**: i client collegati ad altre campagne non ricevono nulla, chi apre la nuova riceve uno `snapshot`.
 
 ### Formato dell'archivio (`formatVersion` 3)
 
@@ -400,7 +400,7 @@ Uno `.zip` con soli nomi fissi (mai usati come percorsi sul disco): `manifest.js
 
 | Richiesta | Note |
 |---|---|
-| `GET /campaigns/:id/export[?chat=true]` | zip in streaming (memoria costante, contropressione); controlli e limiti PRIMA del primo byte (`413` oltre `ARCHIVE_MAX_BYTES`/`ARCHIVE_MAX_UNPACKED_BYTES`); `404` campagna inesistente. Rate limit come gli upload. |
+| `GET /campaigns/:id/export[?chat=true]` | solo GM di questa campagna (403 agli altri, anche admin globali). Zip in streaming (memoria costante, contropressione); controlli e limiti PRIMA del primo byte (`413` oltre `ARCHIVE_MAX_BYTES`/`ARCHIVE_MAX_UNPACKED_BYTES`); `404` campagna inesistente. Rate limit come gli upload. |
 | `POST /campaigns/import?preview=true` | multipart (`file`, facoltativo `options`): valida TUTTO (stesse verifiche dell'importazione, riferimenti e invarianti compresi) e restituisce `ImportPreview` (nome, data, versione, conteggi, membri con nome e ruolo, byte, avvisi) senza scrivere nulla. |
 | `POST /campaigns/import` | multipart: `options` (JSON, prima del file: `name?`, `memberMap` ref → id utente giocatore o `null`, `includeChat`) e `file`. Crea una NUOVA campagna (mai sovrascrive), `201` con `ImportResult`. Un'importazione alla volta (le altre `429`). |
 
@@ -420,7 +420,7 @@ Tabella `library_item` (migrazione `0007_library`), `data` JSON validato con `Li
 
 | Richiesta | Admin | Giocatore |
 |---|---|---|
-| `GET /library?campaignId=&q=&kind=&limit=&offset=` | elementi della campagna + globali (senza `campaignId`: solo globali); ricerca su nome e tag | solo se membro della campagna (altrimenti `404`), solo tipi di `LIBRARY_PLAYER_KINDS` (default nessuno), **senza** `stats` né `campaignId` |
+| `GET /library?campaignId=&q=&kind=&limit=&offset=` | elementi della campagna + globali (senza `campaignId`: solo globali); ricerca su nome e tag | solo se membro della campagna (altrimenti `404`), solo tipi di `LIBRARY_PLAYER_KINDS` (default nessuno), **senza** `stats` né `campaignId`; **GM di quella campagna** (ruolo per campagna, anche senza essere admin): tutti i tipi e le statistiche, senza `campaignId` solo i globali e solo se è GM di almeno una campagna |
 | `GET /library/:id` | sì | come sopra; tipo non consentito o campagna non sua = `404` identico a "inesistente" |
 | `POST /library`, `PATCH /library/:id`, `DELETE /library/:id` | sì | `403` |
 
@@ -434,3 +434,11 @@ Un elemento non è un token: il client crea l'istanza con il comando `token.crea
 - **Filtro per utente** (`canSeeProp`, `projectProp`): il giocatore riceve solo gli oggetti non nascosti della scena attiva e, con la nebbia, solo se una cella sotto l'ingombro (rettangolo di contorno ruotato) è rivelata a lui; mai `name` né `hidden`. Eventi `prop.created/updated/deleted`; `scene.activated` e il cambio di nebbia portano gli oggetti; un oggetto che entra o esce dalla nebbia è per il giocatore una creazione o una scomparsa. Con la nebbia un oggetto `above` parzialmente rivelato è disegnato intero (limite noto: si vede la parte sotto celle coperte).
 - **Dissolvenza**: la calcola il client (`map/propLogic.ts`) con i soli dati già ricevuti: il giocatore schiarisce gli oggetti `above` con `fade` quando un SUO token è sotto, il GM quando c'è sotto un personaggio. Nessuna informazione in più dal server.
 - **Persistenza**: tabella `prop` (migrazione `0008_props`), `persistChanges` la aggiorna e la svuota con la scena. Inclusi nell'esportazione/importazione di campagna (`props.json`).
+
+## Aree d'incantesimo e tiro salvezza (M11, WebSocket)
+
+- Client → server, solo GM: `area.cast` (`requestId`, `sceneId`, `shape` cerchio/cono/linea, `spell`, `ability`, `dc`). Il server rifiuta chi non è GM (`FORBIDDEN`), forme non valide (`INVALID`) e scene ignote (`NOT_FOUND`).
+- Il server trova i token della scena con il CENTRO dentro la forma e manda a ciascun PROPRIETARIO (`ownerUserId`) un `save.prompt` (`id`, `sceneId`, `tokenId`, `sheetId` della scheda collegata o `null`, `spell`, `ability`, `dc`). Solo al proprietario: nessun altro riceve né il messaggio né la forma nascosta.
+- Nessuno stato cambia e nulla si salva: l'avviso è effimero (come le misure). La forma pubblica si mostra a parte con `ephemeral.show` (audience `all`, ritagliata per la nebbia).
+- Il client del giocatore (`combat/SavePrompts.tsx`) tira il salvezza con `rollTargetFor` sulla scheda e confronta il totale con la CD. Non scrive l'esito sulla scheda.
+- Geometria: `rules5e/spellAreas.ts` (sfera, emanazione, cilindro → cerchio; cono; linea). Cubo e muro non hanno forma di mappa.

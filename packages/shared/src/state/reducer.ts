@@ -29,7 +29,10 @@ import {
 import { WallSchema } from "./walls.js";
 import { PropSchema, type Prop, type PropPatch } from "./props.js";
 import type { WallPatch } from "./commands.js";
-import { DEFAULT_CLOCK, combatOf, fogOf, propsOf, wallsOf } from "./schema.js";
+import { DEFAULT_CLOCK, combatOf, fogOf, lightOf, propsOf, wallsOf } from "./schema.js";
+import { paintLightRuns, type LightLayer } from "./light.js";
+import { TerrainVisibilitySchema, type TerrainVisibility } from "./terrain.js";
+import { hasEnded, type GameTime } from "./effect-time.js";
 import {
   done,
   findScene,
@@ -39,9 +42,9 @@ import {
   tokenChange,
   type ApplyResult,
 } from "./reducer-util.js";
-import { Tick, applyCombatCommand, removeParticipant } from "./combat-reducer.js";
-import { damagePatch, healPatch, resolveTarget, tempHpPatch, withCondition, withoutCondition } from "./combat-ops.js";
-import { derivedEffectId, type Effect, type GroupAction } from "./combat.js";
+import { Tick, applyCombatCommand, playerMoveInCombat, removeParticipant, writeCombat } from "./combat-reducer.js";
+import { damagePatch, dropEffect, healPatch, resolveTarget, tempHpPatch, withCondition, withEffects, withoutCondition } from "./combat-ops.js";
+import { DEAD_CONDITION, derivedEffectId, type Combat, type Effect, type GroupAction } from "./combat.js";
 
 /**
  * Riduttore puro: `applyCommand(state, command, actor)`.
@@ -62,7 +65,8 @@ import { derivedEffectId, type Effect, type GroupAction } from "./combat.js";
 export type { ApplyResult };
 
 /** Campi di un token che il proprietario (giocatore) può modificare con `token.update`. */
-export const PLAYER_EDITABLE_TOKEN_FIELDS: readonly (keyof TokenPatch)[] = ["conditions"];
+// Nessun campo: le condizioni dei token (e gli effetti che le applicano) sono solo del GM.
+export const PLAYER_EDITABLE_TOKEN_FIELDS: readonly (keyof TokenPatch)[] = [];
 
 export function applyCommand(state: CampaignState, command: unknown, actor: Actor): ApplyResult {
   const parsed = CommandSchema.safeParse(command);
@@ -91,10 +95,60 @@ function apply(state: CampaignState, cmd: Command, actor: Actor): ApplyResult {
       const raw = snap ? snapToGrid(cmd.x, cmd.y, token.size, scene.grid) : { x: cmd.x, y: cmd.y };
       const pos = clampToScene(raw.x, raw.y, scene);
       if (pos.x === token.x && pos.y === token.y) return done(state, state, [], []);
+      // In combattimento il giocatore muove solo il proprio token, nel suo turno, entro la velocità (muri e terreno contano).
+      let withCombat = state;
+      let inverse: Command[] = [];
+      if (!gm) {
+        const check = playerMoveInCombat(state, token, scene, pos);
+        if (!check.ok) return err(check.code, check.message);
+        if (check.combat) {
+          const before = combatOf(state, scene.id);
+          withCombat = writeCombat(state, scene.id, check.combat);
+          inverse = [{ type: "combat.restore", sceneId: scene.id, combat: before }];
+        }
+      }
       const next: Token = { ...token, x: pos.x, y: pos.y };
-      return done(state, replaceToken(state, next), [tokenChange(state, token, next)], [
+      return done(state, replaceToken(withCombat, next), [tokenChange(state, token, next)], [
         { type: "token.move", tokenId: token.id, x: token.x, y: token.y, snap: false },
+        ...inverse,
       ]);
+    }
+
+    case "terrain.paint": {
+      if (!gm) return err("FORBIDDEN", MESSAGES.gmOnly);
+      const scene = findScene(state, cmd.sceneId);
+      if (!scene) return err("NOT_FOUND", MESSAGES.sceneNotFound);
+      // Celle davvero cambiate: solo quelle entrano nell'inverso (annulla = il contrario, sulle stesse celle).
+      const have = new Set<number>();
+      const cur = scene.difficult ?? [];
+      for (let i = 0; i + 1 < cur.length; i += 2) have.add(cur[i]! * 1000003 + cur[i + 1]!);
+      const changed: number[] = [];
+      const seen = new Set<number>();
+      for (let i = 0; i + 1 < cmd.cells.length; i += 2) {
+        const k = cmd.cells[i]! * 1000003 + cmd.cells[i + 1]!;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        if (have.has(k) === cmd.paint) continue; // già com'è
+        changed.push(cmd.cells[i]!, cmd.cells[i + 1]!);
+      }
+      if (changed.length === 0) return done(state, state, [], []);
+      const set = new Map<number, [number, number]>();
+      for (let i = 0; i + 1 < cur.length; i += 2) set.set(cur[i]! * 1000003 + cur[i + 1]!, [cur[i]!, cur[i + 1]!]);
+      for (let i = 0; i + 1 < changed.length; i += 2) {
+        const k = changed[i]! * 1000003 + changed[i + 1]!;
+        if (cmd.paint) set.set(k, [changed[i]!, changed[i + 1]!]);
+        else set.delete(k);
+      }
+      if (set.size > LIMITS.maxTerrainCells) return err("INVALID", MESSAGES.tooMany);
+      const rest = withoutDifficult(scene);
+      const flat = [...set.values()].sort((a, b) => a[1] - b[1] || a[0] - b[0]).flat();
+      const next: Scene = flat.length > 0 ? { ...rest, difficult: flat } : rest;
+      return done(
+        state,
+        { ...state, scenes: state.scenes.map((s) => (s.id === scene.id ? next : s)) },
+        [{ type: "scene", before: scene, after: next, activeSceneId: state.activeSceneId, fog: fogOf(state, scene.id) }],
+        [{ type: "terrain.paint", sceneId: scene.id, paint: !cmd.paint, cells: changed }],
+      );
     }
 
     case "token.create": {
@@ -137,15 +191,32 @@ function apply(state: CampaignState, cmd: Command, actor: Actor): ApplyResult {
         const value = key === "rotation" ? normalizeRotation(patch.rotation as number) : patch[key];
         (next as Record<string, unknown>)[key] = value;
         (old as Record<string, unknown>)[key] =
-          key === "vision" || key === "faction" ? (token[key] ?? null) : key === "effects" ? (token.effects ?? []) : token[key];
+          key === "vision" || key === "faction" ? (token[key] ?? null) : key === "effects" ? (token.effects ?? []) : key === "deathHp" ? (token.deathHp ?? null) : token[key];
       }
-      // Forma canonica: niente `faction` nullo né `effects` vuoto.
+      // Forma canonica: niente `faction` nullo, `effects` vuoto o `deathHp` nullo.
       if (next.faction === null) delete next.faction;
       if (next.effects && next.effects.length === 0) delete next.effects;
+      if (next.deathHp === null) delete next.deathHp;
       if (patch.effects && !effectsAnchored(state, next)) return err("INVALID", MESSAGES.unknownTurnOf);
+      // "Morto" (condizione): PF a 0 e ricordo dei PF di prima; tornando in vita si ripristinano.
+      const wasDead = hasDeadCondition(token);
+      const isDead = hasDeadCondition(next);
+      if (next.health && !wasDead && isDead && next.health.current > 0) {
+        next.deathHp = next.health.current;
+        next.health = { ...next.health, current: 0 };
+        if (!("health" in old)) old.health = token.health;
+        if (!("deathHp" in old)) old.deathHp = token.deathHp ?? null;
+      } else if (next.health && wasDead && !isDead && token.deathHp !== undefined) {
+        next.health = { ...next.health, current: Math.min(token.deathHp, next.health.max) };
+        delete next.deathHp;
+        if (!("health" in old)) old.health = token.health;
+        if (!("deathHp" in old)) old.deathHp = token.deathHp;
+      }
       if (JSON.stringify(next) === JSON.stringify(token)) return done(state, state, [], []);
-      return done(state, replaceToken(state, next), [tokenChange(state, token, next)], [
+      const cascade = deathCascade(state, token, next);
+      return done(state, replaceToken(cascade?.state ?? state, next), [tokenChange(state, token, next), ...(cascade?.changes ?? [])], [
         { type: "token.update", tokenId: token.id, patch: old },
+        ...(cascade?.inverse ?? []),
       ]);
     }
 
@@ -201,6 +272,60 @@ function apply(state: CampaignState, cmd: Command, actor: Actor): ApplyResult {
       return done(state, s1, changes, inverse);
     }
 
+    // -----------------------------------------------------------------------
+    // Luce per area (M11) e visibilità del terreno difficile: solo GM
+    // -----------------------------------------------------------------------
+
+    case "light.paint": {
+      if (!gm) return err("FORBIDDEN", MESSAGES.gmOnly);
+      const scene = findScene(state, cmd.sceneId);
+      if (!scene) return err("NOT_FOUND", MESSAGES.sceneNotFound);
+      const before = lightOf(state, scene.id);
+      // La griglia della luce è quella della scena alla prima pennellata, poi resta quella.
+      const geo = before
+        ? { success: true as const, data: before.geometry }
+        : FogGeometrySchema.safeParse({ cellSize: scene.grid.cellSize, offsetX: scene.grid.offsetX, offsetY: scene.grid.offsetY });
+      if (!geo.success) return err("INVALID", MESSAGES.invalidCommand);
+      const cells = rasterizeShape(cmd.shape, geo.data, scene.width, scene.height);
+      const painted = paintLightRuns(before?.dim ?? [], before?.dark ?? [], cells, cmd.level);
+      if (runCount(painted.dim) + runCount(painted.dark) > LIMITS.fogMaxRuns) return err("INVALID", MESSAGES.tooMany);
+      const layer: LightLayer | null =
+        painted.dim.length + painted.dark.length > 0
+          ? { sceneId: scene.id, geometry: geo.data, dim: painted.dim, dark: painted.dark }
+          : null;
+      return setLight(state, scene.id, layer, [{ type: "light.restore", sceneId: scene.id, layer: before }]);
+    }
+
+    case "light.restore": {
+      if (!gm) return err("FORBIDDEN", MESSAGES.gmOnly);
+      const scene = findScene(state, cmd.sceneId);
+      if (!scene) return err("NOT_FOUND", MESSAGES.sceneNotFound);
+      if (cmd.layer && cmd.layer.sceneId !== scene.id) return err("INVALID", MESSAGES.invalidCommand);
+      const before = lightOf(state, scene.id);
+      return setLight(state, scene.id, cmd.layer, [{ type: "light.restore", sceneId: scene.id, layer: before }]);
+    }
+
+    case "terrain.setVisibility": {
+      if (!gm) return err("FORBIDDEN", MESSAGES.gmOnly);
+      const scene = findScene(state, cmd.sceneId);
+      if (!scene) return err("NOT_FOUND", MESSAGES.sceneNotFound);
+      if (cmd.visibility.kind === "players" && cmd.visibility.userIds.some((u) => !isPlayer(state, u))) {
+        return err("INVALID", MESSAGES.unknownPlayer);
+      }
+      const prev: TerrainVisibility = scene.difficultVisibility ?? { kind: "all" };
+      if (deepEqual(prev, cmd.visibility)) return done(state, state, [], []);
+      // Forma canonica: "tutti" è l'assenza del campo.
+      const next: Scene = { ...scene };
+      if (cmd.visibility.kind === "all") delete next.difficultVisibility;
+      else next.difficultVisibility = TerrainVisibilitySchema.parse(cmd.visibility);
+      return done(
+        state,
+        { ...state, scenes: state.scenes.map((s) => (s.id === scene.id ? next : s)) },
+        [{ type: "scene", before: scene, after: next, activeSceneId: state.activeSceneId, fog: fogOf(state, scene.id) }],
+        [{ type: "terrain.setVisibility", sceneId: scene.id, visibility: prev }],
+      );
+    }
+
     case "scene.setGrid": {
       if (!gm) return err("FORBIDDEN", MESSAGES.gmOnly);
       const scene = findScene(state, cmd.sceneId);
@@ -227,7 +352,7 @@ function apply(state: CampaignState, cmd: Command, actor: Actor): ApplyResult {
       let s1: CampaignState = state;
       if (wasActive) {
         // Prima si disattiva: i giocatori ricevono "nessuna scena" e nient'altro.
-        changes.push({ type: "activeScene", before: scene.id, after: null, scene: null, tokens: [], fog: null, walls: [] });
+        changes.push({ type: "activeScene", before: scene.id, after: null, scene: null, tokens: [], fog: null, walls: [], light: null });
         s1 = { ...s1, activeSceneId: null };
       }
       const removed = state.tokens.filter((t) => t.sceneId === scene.id);
@@ -250,6 +375,12 @@ function apply(state: CampaignState, cmd: Command, actor: Actor): ApplyResult {
       }
       const combat = combatOf(state, scene.id);
       if (combat) inverse.push({ type: "combat.restore", sceneId: scene.id, combat });
+      const layer = lightOf(state, scene.id);
+      if (layer) {
+        changes.push({ type: "light", sceneId: scene.id, before: layer, after: null });
+        inverse.push({ type: "light.restore", sceneId: scene.id, layer });
+        s1 = withLights(s1, (s1.lights ?? []).filter((l) => l.sceneId !== scene.id));
+      }
       const removedIds = new Set(removed.map((t) => t.id));
       const touchedGroups = (state.groups ?? []).filter((g) => g.tokenIds.some((id) => removedIds.has(id)));
       for (const g of touchedGroups) inverse.push({ type: "group.restore", groupId: g.id, group: g });
@@ -273,11 +404,14 @@ function apply(state: CampaignState, cmd: Command, actor: Actor): ApplyResult {
       const before = state.clock ?? DEFAULT_CLOCK;
       const after = { day: cmd.day ?? before.day, minute: cmd.minute ?? before.minute };
       if (after.day === before.day && after.minute === before.minute) return done(state, state, [], []);
+      // Gli effetti fuori dal combattimento scadono quando l'orologio li raggiunge (anche saltando avanti).
+      const swept = expireTimedEffects(state.tokens, after);
+      const tokens = swept.tokens.length ? state.tokens.map((t) => swept.tokens.find((n) => n.id === t.id) ?? t) : state.tokens;
       return done(
         state,
-        { ...state, clock: after },
-        [{ type: "clock", before, after }],
-        [{ type: "clock.set", day: before.day, minute: before.minute }],
+        { ...state, clock: after, tokens },
+        [{ type: "clock", before, after }, ...swept.changes.map(([b, a]) => tokenChange(state, b, a))],
+        [{ type: "clock.set", day: before.day, minute: before.minute }, ...swept.inverse],
       );
     }
     case "scene.activate": {
@@ -299,6 +433,7 @@ function apply(state: CampaignState, cmd: Command, actor: Actor): ApplyResult {
             fog: target ? fogOf(state, target.id) : null,
             walls: target ? wallsOf(state, target.id) : [],
             props: target ? propsOf(state, target.id) : [],
+            light: target ? lightOf(state, target.id) : null,
           },
         ],
         [{ type: "scene.activate", sceneId: state.activeSceneId }],
@@ -547,14 +682,17 @@ function apply(state: CampaignState, cmd: Command, actor: Actor): ApplyResult {
   }
 }
 
-const PLAYER_GROUP_ACTIONS: readonly GroupAction["kind"][] = ["move", "addCondition", "removeCondition"];
+// Il giocatore sposta i propri token; condizioni ed effetti restano del GM.
+const PLAYER_GROUP_ACTIONS: readonly GroupAction["kind"][] = ["move"];
 
 /** Traduce un'azione di gruppo nel comando per un singolo token (o `null` se per lui non cambia nulla). */
 function expandAction(action: GroupAction, t: Token): Command | null {
   const update = (patch: TokenPatch | null): Command | null => (patch ? { type: "token.update", tokenId: t.id, patch } : null);
   switch (action.kind) {
     case "damage":
-      return update(damagePatch(t, action.amount, action.critical));
+      return update(
+        damagePatch(t, action.amount, action.critical, action.damageType ? { type: action.damageType, magical: action.magical === true } : undefined),
+      );
     case "heal":
       return update(healPatch(t, action.amount));
     case "tempHp":
@@ -576,6 +714,69 @@ function expandAction(action: GroupAction, t: Token): Command | null {
       if (action.dx === 0 && action.dy === 0) return null;
       return { type: "token.move", tokenId: t.id, x: t.x + action.dx, y: t.y + action.dy, snap: false };
   }
+}
+
+/** La scena senza il campo `difficult` (forma canonica quando non c'è terreno). */
+function withoutDifficult(scene: Scene): Scene {
+  const copy: Scene = { ...scene };
+  delete copy.difficult;
+  return copy;
+}
+
+/**
+ * Effetti fuori dal combattimento arrivati a scadenza sull'orologio `now`: li toglie (e toglie la condizione che
+ * avevano aggiunto). Restituisce i token cambiati, le coppie prima/dopo e i comandi che ripristinano tutto.
+ */
+function expireTimedEffects(tokens: readonly Token[], now: GameTime): { tokens: Token[]; changes: [Token, Token][]; inverse: Command[] } {
+  const out: Token[] = [];
+  const changes: [Token, Token][] = [];
+  const inverse: Command[] = [];
+  for (const t of tokens) {
+    const expired = (t.effects ?? []).filter((e) => e.until !== undefined && hasEnded(e.until, now));
+    if (expired.length === 0) continue;
+    let effects: Effect[] = [...(t.effects ?? [])];
+    let conditions = t.conditions;
+    for (const e of expired) ({ effects, conditions } = dropEffect(effects, conditions, e));
+    const next = withEffects(t, effects, conditions);
+    out.push(next);
+    changes.push([t, next]);
+    inverse.push({ type: "token.update", tokenId: t.id, patch: { effects: t.effects ?? [], conditions: t.conditions } });
+  }
+  return { tokens: out, changes, inverse };
+}
+
+function hasDeadCondition(token: Token): boolean {
+  return token.conditions.some((c) => c.id === DEAD_CONDITION.id);
+}
+
+/**
+ * "Morto" (flag) fuori dal combattimento: il token esce dall'ordine di iniziativa e, se torna in vita con
+ * un combattimento attivo, rientra SENZA iniziativa (la tira di nuovo). Null se il flag non cambia o non c'è combattimento.
+ */
+function deathCascade(state: CampaignState, before: Token, after: Token): { state: CampaignState; changes: StateChange[]; inverse: Command[] } | null {
+  const wasDead = hasDeadCondition(before);
+  const isDead = hasDeadCondition(after);
+  if (wasDead === isDead) return null;
+  const combat = combatOf(state, after.sceneId);
+  if (!combat) return null;
+  const tick = new Tick(replaceToken(state, after));
+  const inverse: Command[] = [{ type: "combat.restore", sceneId: combat.sceneId, combat }];
+  const participant = combat.participants.find((p) => p.tokenId === after.id);
+  let next: Combat | null;
+  if (isDead && participant) {
+    next = removeParticipant(tick, combat, participant.id);
+  } else if (!isDead && !participant && combat.participants.length < LIMITS.maxParticipants) {
+    next = {
+      ...combat,
+      participants: [...combat.participants, { id: after.id, tokenId: after.id, name: null, initiative: null, hidden: false, hideInitiative: false }],
+    };
+  } else {
+    return null;
+  }
+  const others = (tick.state.combats ?? []).filter((c) => c.sceneId !== combat.sceneId);
+  tick.state = { ...tick.state, combats: next ? [...others, next] : others };
+  const fin = tick.finish();
+  return { state: tick.state, changes: [...fin.changes, ...tick.notices], inverse: [...inverse, ...fin.inverse] };
 }
 
 /** Gli effetti del token sono ancorati a token esistenti della stessa scena (o a lui stesso)? */
@@ -639,6 +840,22 @@ function fogChange(state: CampaignState, sceneId: string, before: Fog | null, af
     walls: wallsOf(state, sceneId),
     props: propsOf(state, sceneId),
   };
+}
+
+/** Sostituisce (o toglie) la luce di una scena. Forma canonica: ordinata per scena, nessun campo se vuota. */
+function setLight(state: CampaignState, sceneId: string, layer: LightLayer | null, inverse: Command[]): ApplyResult {
+  const before = lightOf(state, sceneId);
+  if (deepEqual(before, layer)) return done(state, state, [], []);
+  const others = (state.lights ?? []).filter((l) => l.sceneId !== sceneId);
+  const lights = [...others, ...(layer ? [layer] : [])].sort((a, b) => (a.sceneId < b.sceneId ? -1 : a.sceneId > b.sceneId ? 1 : 0));
+  return done(state, withLights(state, lights), [{ type: "light", sceneId, before, after: layer }], inverse);
+}
+
+/** Stato con l'elenco delle luci in forma canonica (campo assente se vuoto). */
+function withLights(state: CampaignState, lights: LightLayer[]): CampaignState {
+  const next: CampaignState = { ...state, lights };
+  if (lights.length === 0) delete next.lights;
+  return next;
 }
 
 /** Sostituisce (o toglie) la nebbia di una scena. */

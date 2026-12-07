@@ -1,6 +1,7 @@
 import type {
   AddMemberRequest,
   ApiError,
+  CampaignMemberInfo,
   CampaignSummary,
   CreateCampaignRequest,
   CreateUserRequest,
@@ -9,6 +10,8 @@ import type {
   ListUsersResponse,
   PublicUser,
   ResetPasswordRequest,
+  Role,
+  SetMemberRoleRequest,
   UpdateUserRoleRequest,
   UploadKind,
   UploadResponse,
@@ -131,13 +134,19 @@ export function createCampaign(name: string): Promise<CampaignSummary> {
 }
 
 /** Id degli utenti che fanno parte della campagna (solo admin). */
-export async function listMemberIds(campaignId: string): Promise<string[]> {
-  return (await request<ListMembersResponse>("GET", `/campaigns/${encodeURIComponent(campaignId)}/members`)).members.map((m) => m.userId);
+export async function listMembers(campaignId: string): Promise<CampaignMemberInfo[]> {
+  return (await request<ListMembersResponse>("GET", `/campaigns/${encodeURIComponent(campaignId)}/members`)).members;
 }
 
 export async function addCampaignMember(campaignId: string, userId: string): Promise<void> {
   const body: AddMemberRequest = { userId };
   await request("POST", `/campaigns/${encodeURIComponent(campaignId)}/members`, { body });
+}
+
+/** Ruolo nella campagna: `admin` = GM, `player` = giocatore. Solo l'admin globale (409 se è l'ultimo GM). */
+export async function setCampaignMemberRole(campaignId: string, userId: string, role: Role): Promise<void> {
+  const body: SetMemberRoleRequest = { role };
+  await request("PATCH", `/campaigns/${encodeURIComponent(campaignId)}/members/${encodeURIComponent(userId)}`, { body });
 }
 
 export async function removeCampaignMember(campaignId: string, userId: string): Promise<void> {

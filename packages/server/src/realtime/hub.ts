@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyBaseLogger } from "fastify";
 import {
   PROTOCOL_VERSION,
+  describeChanges,
   createEventLog,
   createHistory,
   deltaFor,
@@ -11,6 +12,7 @@ import {
   snapshotFor,
   type Actor,
   type CampaignCore,
+  type CampaignState,
   type DispatchInput,
   type DispatchResult,
   type ErrorMessage,
@@ -18,6 +20,8 @@ import {
   withMembers,
   canSeeToken,
   fogOf,
+  lightOf,
+  lightedFog,
   isGm,
   maskFor,
   canSeeScene,
@@ -25,6 +29,9 @@ import {
   rollInitiative,
   shapeForViewer,
   validateEphemeral,
+  shapeContainsPoint,
+  type AreaCast,
+  type SavePrompt,
   MAX_LIVE_EPHEMERALS,
   type EphemeralClear,
   type EphemeralShow,
@@ -46,6 +53,8 @@ import {
 } from "@lanterna/shared";
 import { buildChatEntry, buildRollEntry, type Built, type EntryError } from "../chat/entries.js";
 import { insertEntry, loadPage } from "../chat/store.js";
+import { writeGameLog } from "../gamelog/store.js";
+import { tokenLinkedTo } from "../sheets/store.js";
 import type { AppConfig } from "../config.js";
 import { TokenBucket } from "./rate.js";
 import {
@@ -157,6 +166,14 @@ interface UserLimits {
  * Stanze per campagna: stato in memoria (unica fonte di verità a runtime), salvato su
  * SQLite dopo ogni comando accettato PRIMA di essere applicato e inviato ai client.
  */
+/** Nebbia che `actor` vede di una scena: con la luce (M11) per un giocatore è "rivelata E vista" (vedi `lightedFog`). */
+function fogForViewer(state: CampaignState, sceneId: string, actor: Actor): Fog | null {
+  const fog = fogOf(state, sceneId);
+  const scene = state.scenes.find((s) => s.id === sceneId);
+  if (!fog || !scene) return fog;
+  return lightedFog(fog, lightOf(state, sceneId), scene, state.tokens.filter((t) => t.sceneId === sceneId), actor);
+}
+
 export class Hub {
   private readonly rooms = new Map<string, Room>();
   private readonly peers = new Set<Peer>();
@@ -221,7 +238,8 @@ export class Hub {
     const fog = fogOf(state, sceneId);
     if (isGm(actor)) return { scene, fog, mask: null };
     if (state.activeSceneId !== sceneId || !fog) return null;
-    return { scene, fog, mask: maskFor(fog, actor.userId) };
+    // Con la luce (M11) la tessera mostra solo ciò che il giocatore vede davvero.
+    return { scene, fog, mask: maskFor(fogForViewer(state, sceneId, actor) ?? fog, actor.userId) };
   }
 
   /**
@@ -245,6 +263,8 @@ export class Hub {
       const st = room.core.state;
       const actor = resolveActor(st, userId);
       if (!actor) continue;
+      // Il GM della campagna che usa la mappa la vede sempre (la nebbia è per i giocatori).
+      if (actor.role === "admin" && st.scenes.some(uses)) return true;
       const active = st.scenes.find((s) => s.id === st.activeSceneId);
       if (active && uses(active) && !fogOf(st, active.id)) return true;
       const tokenUses = st.tokens.some(
@@ -444,6 +464,16 @@ export class Hub {
         peer.send(errorMessage(input.requestId, "CONFLICT", "salvataggio non riuscito, riprova"));
         return;
       }
+      // Registro di gioco (solo GM): una voce per comando. Se la scrittura fallisce il comando resta valido.
+      const lines = describeChanges(r.changes);
+      if (lines.length > 0) {
+        const actor = r.core.state.members.find((m) => m.userId === peer.actor!.userId)?.displayName ?? "Sconosciuto";
+        try {
+          await writeGameLog(this.db, r.core.state.campaignId, r.core.state.version, actor, lines);
+        } catch (err) {
+          this.log.error({ err }, "registro di gioco non salvato");
+        }
+      }
     }
     room.core = r.core;
     if (r.changes.length > 0) this.broadcast(room, r);
@@ -455,18 +485,14 @@ export class Hub {
   // -------------------------------------------------------------------------
 
   /**
-   * Tiro dell'iniziativa: solo il GM. L'esito lo decide il server (`this.rng`, `crypto.randomInt` in
-   * produzione): d20 + bonus, con vantaggio/svantaggio. I valori entrano nello stato con un solo comando
-   * `combat.setInitiative` (un'unica azione annullabile), che passa dal riduttore come ogni altro.
+   * Tiro dell'iniziativa. Il GM tira per chiunque; il giocatore solo per i propri token che non hanno ancora
+   * un'iniziativa (lo decide il riduttore: `combat.setInitiative`). L'esito lo decide il server (`this.rng`,
+   * `crypto.randomInt` in produzione): d20 + bonus, con vantaggio/svantaggio. I valori entrano nello stato con
+   * un solo comando `combat.setInitiative` (un'unica azione annullabile), che passa dal riduttore come ogni altro.
    */
   initiativeRoll(peer: Peer, msg: InitiativeRollRequest): Promise<void> {
     const room = this.roomOf(peer, msg.requestId);
     if (!room) return Promise.resolve();
-    // Il permesso si controlla prima di guardare lo stato (e prima di consumare il limite).
-    if (!isGm(peer.actor!)) {
-      peer.send(errorMessage(msg.requestId, "FORBIDDEN", "azione riservata al GM"));
-      return Promise.resolve();
-    }
     if (!this.limitsOf(peer.userId).roll.take()) {
       peer.send(errorMessage(msg.requestId, "RATE_LIMITED", "troppi tiri, riprova tra poco"));
       return Promise.resolve();
@@ -529,13 +555,12 @@ export class Hub {
       for (const p of oldest.recipients) p.send({ type: "ephemeral.cleared", id: oldest.id, authorId: oldest.authorId });
     }
     const ttlMs = msg.ttlMs ?? defaultTtlMs(msg.shape);
-    const fog = fogOf(state, v.scene.id);
     const recipients = new Set<Peer>();
     for (const p of room.peers) {
       if (p === peer || !p.actor) continue;
       if (msg.audience === "gm" && !isGm(p.actor)) continue;
       if (!canSeeScene(v.scene, p.actor, state.activeSceneId)) continue;
-      const shape = shapeForViewer(msg.shape, v.scene, fog, p.actor);
+      const shape = shapeForViewer(msg.shape, v.scene, fogForViewer(state, v.scene.id, p.actor), p.actor);
       if (!shape) continue;
       p.send({
         type: "ephemeral.shown",
@@ -565,6 +590,56 @@ export class Hub {
       for (const p of live.recipients) p.send({ type: "ephemeral.cleared", id: live.id, authorId: live.authorId });
     }
     peer.send({ type: "ack", requestId: msg.requestId, version: room.core.state.version });
+  }
+
+  // -------------------------------------------------------------------------
+  // Aree d'incantesimo (M11): il GM lancia, il proprietario del token dentro tira il salvezza
+  // -------------------------------------------------------------------------
+
+  /**
+   * Il GM lancia un'area: il server trova i token con il centro dentro la forma e manda a CIASCUN PROPRIETARIO un
+   * `save.prompt`, solo a lui e solo per i suoi token. Nessuno stato cambia e nulla si salva: l'avviso è effimero.
+   * Chi non è GM riceve `FORBIDDEN`; i giocatori non ricevono né la forma né i token altrui.
+   */
+  async areaCast(peer: Peer, msg: AreaCast): Promise<void> {
+    const room = this.roomOf(peer, msg.requestId);
+    if (!room) return;
+    const state = room.core.state;
+    const actor = resolveActor(state, peer.userId);
+    if (!actor || !isGm(actor)) {
+      peer.send(errorMessage(msg.requestId, "FORBIDDEN", "solo il GM lancia le aree degli incantesimi"));
+      return;
+    }
+    if (!this.limitsOf(peer.userId).roll.take()) {
+      peer.send(errorMessage(msg.requestId, "RATE_LIMITED", "troppi tiri, riprova tra poco"));
+      return;
+    }
+    const v = validateEphemeral(state, actor, { sceneId: msg.sceneId, shape: msg.shape });
+    if (!v.ok) {
+      peer.send(errorMessage(msg.requestId, v.error.code, v.error.message));
+      return;
+    }
+    const hit = state.tokens.filter(
+      (t) => t.sceneId === msg.sceneId && t.ownerUserId !== null && shapeContainsPoint(msg.shape, t.x, t.y),
+    );
+    const prompts: Array<{ owner: string; prompt: SavePrompt }> = [];
+    for (const t of hit) {
+      prompts.push({
+        owner: t.ownerUserId!,
+        prompt: {
+          type: "save.prompt",
+          id: randomUUID(),
+          sceneId: msg.sceneId,
+          tokenId: t.id,
+          sheetId: await tokenLinkedTo(this.db, state.campaignId, t.id),
+          spell: msg.spell,
+          ability: msg.ability,
+          dc: msg.dc,
+        },
+      });
+    }
+    for (const { owner, prompt } of prompts) for (const p of room.peers) if (p.userId === owner) p.send(prompt);
+    peer.send({ type: "ack", requestId: msg.requestId, version: state.version });
   }
 
   private broadcast(room: Room, r: DispatchResult): void {

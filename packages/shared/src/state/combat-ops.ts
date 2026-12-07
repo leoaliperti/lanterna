@@ -1,3 +1,4 @@
+import { adjustDamage, type DamageInput } from "../rules5e/damage.js";
 import { applyDamage, decideInstantDeath, grantTempHp, heal, type HpState } from "../rules5e/hp.js";
 import {
   DEAD_CONDITION,
@@ -56,22 +57,30 @@ function patchOf(token: Token, health: Token["health"], conditions: TokenConditi
   return Object.keys(patch).length > 0 ? patch : null;
 }
 
+/** PG e PNG usano la stessa scheda: svengono a 0 PF e fanno i tiri contro la morte. Mostri e oggetti muoiono. */
+export function isPcLike(token: Pick<Token, "kind">): boolean {
+  return token.kind === "pc" || token.kind === "npc";
+}
+
 /**
  * Danno con le regole 5e (`applyDamage`): prima i PF temporanei, poi i PF; a 0 PF un PG diventa
  * "Privo di sensi", un mostro o un oggetto "Morto"; la morte istantanea (resto >= PF massimi) toglie il
  * Privo di sensi e mette "Morto". I tiri salvezza contro la morte stanno nella scheda (M8), non nel token.
  * Un token morto non subisce altro danno. Senza barra della vita non cambia nulla.
  */
-export function damagePatch(token: Token, amount: number, critical = false): TokenPatch | null {
+export function damagePatch(token: Token, amount: number, critical = false, damage?: DamageInput): TokenPatch | null {
   if (!token.health || amount <= 0 || hasCondition(token, DEAD_CONDITION.id)) return null;
-  const first = applyDamage(hpOf(token), amount, { critical });
+  // Resistenze, immunita e vulnerabilita del personaggio collegato (se il GM le ha copiate sul token).
+  const adjusted = adjustDamage(amount, damage, token.damageResponse).amount;
+  if (adjusted <= 0) return null;
+  const first = applyDamage(hpOf(token), adjusted, { critical });
   // Mostri e oggetti muoiono sul colpo; per un PG la morte istantanea la decide il GM (resta privo di sensi).
-  const r = token.kind !== "pc" && first.instantDeathPending ? decideInstantDeath(first, true) : first;
+  const r = !isPcLike(token) && first.instantDeathPending ? decideInstantDeath(first, true) : first;
   let conditions = token.conditions;
   if (r.dead) {
     conditions = withCondition(withoutCondition(conditions, UNCONSCIOUS_CONDITION.id), DEAD_CONDITION);
   } else if (r.current === 0 && token.health.current > 0) {
-    conditions = withCondition(conditions, token.kind === "pc" ? UNCONSCIOUS_CONDITION : DEAD_CONDITION);
+    conditions = withCondition(conditions, isPcLike(token) ? UNCONSCIOUS_CONDITION : DEAD_CONDITION);
   }
   return patchOf(token, { current: r.current, max: token.health.max, temp: r.temp }, conditions);
 }

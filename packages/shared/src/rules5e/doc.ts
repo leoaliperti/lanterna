@@ -7,6 +7,9 @@
 import { z } from "zod";
 import { ABILITIES, type Ability } from "./abilities.js";
 import type { ArmorDef } from "./armor.js";
+import { spellStatsSchema } from "./spells.js";
+import { weaponDefSchema, type WeaponDef } from "./weapons.js";
+import { DamageTypeSchema, type DamageResponse } from "./damage.js";
 import { hpStateOf } from "./ops.js";
 import {
   characterSheetSchema,
@@ -38,6 +41,8 @@ export const sheetItemSchema = z.strictObject({
   contentId: id.optional(),
   /** Se presente l'oggetto è un'armatura: il suo id si può mettere in `sheet.equipment.armorId`. */
   armor: armorDefSchema.optional(),
+  /** Se presente l'oggetto è un'arma: si può collegare a un attacco (`SheetAttack.weaponId`). */
+  weapon: weaponDefSchema.optional(),
 });
 export type SheetItem = z.infer<typeof sheetItemSchema>;
 
@@ -49,10 +54,77 @@ export const sheetAttackSchema = z.strictObject({
   bonus: z.number().int().min(-20).max(40).default(0),
   /** Formula di danno (es. `1d8+3`), tirata dal server come ogni formula. */
   damage: z.string().max(100).default(""),
-  damageType: z.string().max(50).default(""),
+  damageType: DamageTypeSchema.or(z.literal("")).default(""),
+  magical: z.boolean().default(false),
   contentId: id.optional(),
+  /**
+   * Arma dell'inventario collegata: se presente, nome, caratteristica, competenza, bonus, danno e tipo
+   * si leggono dall'arma (vedi `resolveAttack`), quindi modificare l'arma aggiorna l'attacco.
+   */
+  weaponId: id.optional(),
 });
 export type SheetAttack = z.infer<typeof sheetAttackSchema>;
+
+/** Attacco con i valori effettivi (dall'arma collegata, se c'è). */
+export interface ResolvedAttack {
+  id: string;
+  name: string;
+  ability: SheetAttack["ability"];
+  proficient: boolean;
+  bonus: number;
+  damage: string;
+  damageType: SheetAttack["damageType"];
+  magical: boolean;
+  /** Vero se i valori vengono dall'arma collegata (che esiste ancora). */
+  fromWeapon: boolean;
+}
+
+/** Valori di un attacco: quelli dell'arma collegata se esiste ancora, altrimenti quelli salvati nell'attacco. */
+export function resolveAttack(doc: Pick<SheetDoc, "extras">, attack: SheetAttack): ResolvedAttack {
+  const item = attack.weaponId ? doc.extras.inventory.find((i) => i.id === attack.weaponId) : undefined;
+  const w: WeaponDef | undefined = item?.weapon;
+  if (item && w) {
+    return {
+      id: attack.id,
+      name: item.name,
+      ability: w.ability,
+      proficient: w.proficient,
+      bonus: w.attackBonus,
+      damage: w.damage,
+      damageType: w.damageType,
+      magical: w.magical,
+      fromWeapon: true,
+    };
+  }
+  return {
+    id: attack.id,
+    name: attack.name,
+    ability: attack.ability,
+    proficient: attack.proficient,
+    bonus: attack.bonus,
+    damage: attack.damage,
+    damageType: attack.damageType,
+    magical: attack.magical,
+    fromWeapon: false,
+  };
+}
+
+/** Attacco nuovo da un'arma dell'inventario: i valori copiati servono solo se l'arma poi sparisce. */
+export function attackFromWeapon(item: SheetItem, attackId: string): SheetAttack {
+  const w = item.weapon;
+  if (!w) throw new Error(`L'oggetto "${item.name}" non è un'arma`);
+  return {
+    id: attackId,
+    name: item.name.slice(0, 200),
+    ability: w.ability,
+    proficient: w.proficient,
+    bonus: w.attackBonus,
+    damage: w.damage,
+    damageType: w.damageType,
+    magical: w.magical,
+    weaponId: item.id,
+  };
+}
 
 export const sheetSpellSchema = z.strictObject({
   id,
@@ -61,8 +133,11 @@ export const sheetSpellSchema = z.strictObject({
   prepared: z.boolean().default(false),
   /** Classe con cui si lancia (per CD e bonus di attacco); assente = la prima che lancia incantesimi. */
   classId: z.string().max(64).optional(),
+  /** Descrizione (testo dell'incantesimo). */
   notes: noteText.default(""),
   contentId: id.optional(),
+  /** Categorie della scheda (scuola, tempo di lancio, componenti, area...): vedi `rules5e/spells.ts`. */
+  ...spellStatsSchema.shape,
 });
 export type SheetSpell = z.infer<typeof sheetSpellSchema>;
 
@@ -170,9 +245,19 @@ export function deriveDoc(doc: SheetDoc): DerivedSheet {
 /** Riepilogo di una scheda (nell'elenco e per la sincronizzazione con il token). */
 export interface SheetSnapshot {
   level: number;
+  /** Velocità in piedi (dopo gli effetti che la azzerano). Il GM la copia sul token per il limite di movimento. */
+  speed: number;
+  /** Modificatore di iniziativa (destrezza + bonus): il giocatore lo usa per tirare la propria. */
+  initiative: number;
+  /** Morto (tre fallimenti ai tiri contro la morte): il GM lo riporta sul token. */
+  dead: boolean;
   hp: { current: number; max: number; temp: number };
   conditions: string[];
   exhaustion: number;
+  /** Resistenze, immunita e vulnerabilita: il token collegato le copia per il danno del server. */
+  damageResponse: DamageResponse;
+  /** Scurovisione in piedi: il GM la copia sulla vista del token collegato (vede al buio entro questo raggio). */
+  darkvision: number;
 }
 
 export function snapshotOf(doc: SheetDoc): SheetSnapshot {
@@ -181,19 +266,24 @@ export function snapshotOf(doc: SheetDoc): SheetSnapshot {
   const hp = hpStateOf(sheet, content);
   return {
     level: d.level,
+    speed: d.speed,
+    initiative: d.initiative.modifier,
+    dead: hp.dead,
     hp: { current: hp.current, max: hp.max, temp: hp.temp },
     conditions: [...sheet.conditions, ...(sheet.exhaustion > 0 ? ["exhaustion"] : [])],
     exhaustion: sheet.exhaustion,
+    damageResponse: sheet.damageResponse,
+    darkvision: sheet.senses.darkvision,
   };
 }
 
 /** Documento vuoto per un nuovo personaggio (livello 1, dado vita d8, caratteristiche 10). */
-export function blankDoc(name = "", kind: "pc" | "monster" = "pc"): SheetDoc {
+export function blankDoc(name = "", kind: "pc" | "npc" | "monster" = "pc"): SheetDoc {
   return parseSheetDoc({
     sheet: {
       name,
       abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
-      classes: [{ id: kind === "pc" ? "classe" : "mostro", level: 1, hitDie: 8 }],
+      classes: [{ id: kind === "monster" ? "mostro" : "classe", level: 1, hitDie: 8 }],
     },
   });
 }

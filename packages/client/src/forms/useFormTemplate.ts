@@ -2,8 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import type { FormTemplate, FormTemplateResponse } from "@lanterna/shared";
 import { getForm } from "./formApi";
 
-/** Modulo della campagna: il template (se c'è) e se il PDF è caricato. Si ricarica con `reload`. */
-export function useFormTemplate(campaignId: string) {
+/**
+ * Modulo PDF: quello della campagna (`sheetId` assente) o quello di una scheda di personaggio.
+ * Restituisce il template (se c'è) e se il PDF è caricato. Si ricarica con `reload`.
+ */
+export function useFormTemplate(campaignId: string, sheetId: string | null = null) {
   const [data, setData] = useState<FormTemplateResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -11,14 +14,14 @@ export function useFormTemplate(campaignId: string) {
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      setData(await getForm(campaignId));
+      setData(await getForm(campaignId, sheetId));
       setError(null);
     } catch {
-      setError("Non riesco a leggere il modulo della campagna.");
+      setError("Non riesco a leggere il modulo.");
     } finally {
       setLoading(false);
     }
-  }, [campaignId]);
+  }, [campaignId, sheetId]);
 
   useEffect(() => {
     void reload();

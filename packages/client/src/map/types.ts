@@ -1,4 +1,4 @@
-import type { FogMask, FogShape, Shape, ShownShape, WallPatch } from "@lanterna/shared";
+import type { FogMask, FogShape, LightLevel, Shape, ShownShape, WallPatch } from "@lanterna/shared";
 import type { FogMode } from "../fog/fogLogic";
 
 /** Tipi pubblici del canvas della mappa. Tutte le coordinate di mappa sono in pixel dell'immagine di sfondo. */
@@ -187,6 +187,22 @@ export interface MapProp {
   hidden?: boolean;
 }
 
+/** Modifica di un oggetto in corso o appena rilasciata (posizione, rotazione, dimensioni). */
+export interface PropPatchDraft {
+  x?: number;
+  y?: number;
+  rotation?: number;
+  width?: number;
+  height?: number;
+}
+
+/** Luce per area vista dal GM: penombra e buio come terne di celle nella griglia della luce. */
+export interface MapLight {
+  geometry: { cellSize: number; offsetX: number; offsetY: number };
+  dim: readonly number[];
+  dark: readonly number[];
+}
+
 /** Parte "dati" delle props: tutto cio' che descrive la scena. */
 export interface MapScene {
   background: MapBackground;
@@ -201,6 +217,12 @@ export interface MapScene {
   walls?: readonly MapWall[];
   /** Oggetti di scena su livelli (M10). */
   objects?: readonly MapProp[];
+  /** Terreno difficile: celle della griglia (colonna, riga) come coppie piatte. */
+  difficult?: readonly number[];
+  /** Luce per area (M11): solo il GM la riceve. Assente = nessuna luce. */
+  light?: MapLight | null;
+  /** Solo GM con la scheda Oggetti aperta: gli oggetti si selezionano e si spostano col mouse. */
+  propsEditable?: boolean;
   /** Mostra i muri (il GM puo' nasconderli). Default true. */
   wallsVisible?: boolean;
   /** Aiuto visivo della vista dei token. Assente = nascosto. */
@@ -219,10 +241,18 @@ export interface MapScene {
 export type ShapePhase = "draft" | "end";
 
 export interface MapHandlers {
+  /** Solo GM, con la scheda Oggetti aperta: trascinamento, rotazione o ridimensionamento di un oggetto di scena. */
+  onPropUpdate?: (propId: string, patch: PropPatchDraft) => void;
   /** Token sotto il puntatore (o `null`): il controller lo comunica alla vista per mostrare i badge. */
   onHoverToken?: (id: string | null) => void;
   /** Una forma di misura o segnalazione e' cambiata (trascinamento) o e' finita (rilascio). Il padre decide chi la vede. */
   onShape?: (shape: Shape, phase: ShapePhase) => void;
+  /** Area d'incantesimo in piazzamento: la forma sotto il puntatore (`null` = nulla da mostrare). Solo anteprima. */
+  onAreaPlace?: (shape: Shape | null) => void;
+  /** Clic sinistro con un'area in piazzamento: la forma da lanciare. */
+  onAreaConfirm?: (shape: Shape) => void;
+  /** Piazzamento annullato (Esc o clic destro). */
+  onAreaCancel?: () => void;
   /** La forma in costruzione e' stata annullata (Esc, cambio strumento). */
   onShapeCancel?: () => void;
   /** Tasto destro o pressione lunga: `x`, `y` in coordinate del canvas; `tokenId` se sopra un token. */
@@ -231,6 +261,14 @@ export interface MapHandlers {
   onKey?: (key: string, shift: boolean) => boolean;
   /** Al rilascio, con la posizione del centro gia' agganciata alla cella se `grid.snap`. */
   onMoveToken?: (id: string, x: number, y: number) => void;
+  /** Un token comincia a essere trascinato (o spostato con la rotella): da dove parte, lato in celle. Lascia lo spettro. */
+  onMoveStart?: (id: string, from: Point, size: number) => void;
+  /** Il trascinamento è finito (il token è stato rilasciato): lo spettro del token sparisce. */
+  onMoveEnd?: (id: string) => void;
+  /** Un token si sposta da tastiera: lascia lo spettro nella posizione di partenza. */
+  onNudge?: (id: string, from: Point, size: number) => void;
+  /** Invio: chiude gli spettri. Ritorna true se ne ha chiuso almeno uno (altrimenti Invio resta alla chat). */
+  onMoveConfirm?: () => boolean;
   /** Solo GM. `size` in celle. */
   onResizeToken?: (id: string, size: number) => void;
   /** Solo GM. Gradi 0..360. */
@@ -239,6 +277,10 @@ export interface MapHandlers {
   onViewportChange?: (viewport: Viewport) => void;
   /** Solo GM: il pennello della nebbia e' stato rilasciato. */
   onFogShape?: (shape: FogShape, mode: FogMode) => void;
+  /** Solo GM, strumento terreno: "copri" aggiunge terreno difficile nell'area, "rivela" lo toglie. */
+  onTerrainShape?: (shape: FogShape, mode: FogMode) => void;
+  /** Solo GM, strumento luce: il pennello dipinge il livello scelto (intensa, penombra, buio). */
+  onLightShape?: (shape: FogShape, level: LightLevel) => void;
   /** Solo GM: nuovo muro o porta (estremi gia' agganciati). */
   onWallAdd?: (a: Point, b: Point, door: boolean) => void;
   /** Solo GM: modifica di un muro (estremo spostato, porta aperta/chiusa). */

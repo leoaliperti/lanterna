@@ -1,5 +1,6 @@
 /** Operazioni sulla scheda: PF, riposi, slot, condizioni, ispirazione eroica. Restituiscono una nuova scheda. */
 import { abilityModifier } from "./abilities.js";
+import { adjustDamage, type DamageInput } from "./damage.js";
 import { clampExhaustion, exhaustionIsLethal, type ActiveCondition } from "./conditions.js";
 import {
   applyDamage,
@@ -47,13 +48,19 @@ function withHp(sheet: CharacterSheet, hp: HpState): CharacterSheet {
   };
 }
 
+/**
+ * Danno sulla scheda. Con `damage` (tipo e magico) si applicano prima le resistenze, immunita e
+ * vulnerabilita della scheda: resistenza = meta per difetto, immunita = zero, vulnerabilita = doppio.
+ */
 export function damageSheet(
   sheet: CharacterSheet,
   content: RulesContent | undefined,
   amount: number,
-  opts?: DamageOptions,
+  opts?: DamageOptions & { damage?: DamageInput },
 ): CharacterSheet {
-  return withHp(sheet, applyDamage(hpStateOf(sheet, content), amount, opts));
+  const { damage, ...dmgOpts } = opts ?? {};
+  const adjusted = adjustDamage(amount, damage, sheet.damageResponse).amount;
+  return withHp(sheet, applyDamage(hpStateOf(sheet, content), adjusted, dmgOpts));
 }
 
 export function healSheet(sheet: CharacterSheet, content: RulesContent | undefined, amount: number) {

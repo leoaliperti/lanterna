@@ -1,6 +1,7 @@
 import type { StateChange } from "./changes.js";
 import type { Command } from "./commands.js";
 import {
+  UNCONSCIOUS_CONDITION,
   sortByInitiative,
   type Combat,
   type Effect,
@@ -9,10 +10,13 @@ import {
   type TokenGroup,
 } from "./combat.js";
 import { dropEffect, withCondition, withEffects } from "./combat-ops.js";
+import { movementCost } from "./movement.js";
+import { addMinutes } from "./effect-time.js";
+import { replaying } from "./replay.js";
 import { err, MESSAGES } from "./errors.js";
 import { deepEqual } from "./filter.js";
 import { done, findScene, replaceToken, tokenChange, type ApplyResult } from "./reducer-util.js";
-import { LIMITS, combatOf, fogOf, type Actor, type CampaignState, type Token } from "./schema.js";
+import { DEFAULT_CLOCK, LIMITS, combatOf, fogOf, wallsOf, type Actor, type CampaignState, type Scene, type Token } from "./schema.js";
 import { isGm } from "./view.js";
 
 /**
@@ -29,13 +33,80 @@ type Cmd = Command;
 // Utilità
 // ---------------------------------------------------------------------------
 
-function writeCombat(state: CampaignState, sceneId: string, combat: Combat | null): CampaignState {
+/**
+ * Scrive il combattimento di una scena. Quando cambia il turno (o il passo), il partecipante che inizia il turno
+ * riparte da zero: niente movimento già fatto e niente scatto.
+ */
+export function writeCombat(state: CampaignState, sceneId: string, combat: Combat | null): CampaignState {
   const list = state.combats ?? [];
+  const prev = list.find((c) => c.sceneId === sceneId) ?? null;
+  const turnChanged = combat !== null && combat.started && (prev === null || combat.turnId !== prev.turnId || combat.step !== prev.step);
+  const next = combat && turnChanged ? resetTurn(combat) : combat;
   if (list.some((c) => c.sceneId === sceneId)) {
-    const next = combat ? list.map((c) => (c.sceneId === sceneId ? combat : c)) : list.filter((c) => c.sceneId !== sceneId);
-    return { ...state, combats: next };
+    const merged = next ? list.map((c) => (c.sceneId === sceneId ? next : c)) : list.filter((c) => c.sceneId !== sceneId);
+    return { ...state, combats: merged };
   }
-  return combat ? { ...state, combats: [...list, combat] } : state;
+  return next ? { ...state, combats: [...list, next] } : state;
+}
+
+/** Chi inizia il turno riparte da zero: niente movimento già fatto, niente scatto. */
+function resetTurn(combat: Combat): Combat {
+  return {
+    ...combat,
+    participants: combat.participants.map((p) => (p.id === combat.turnId ? dropUndefinedMovement({ ...p, moved: undefined, dashed: undefined }) : p)),
+  };
+}
+
+/** Forma canonica: niente `moved` né `dashed` a vuoto (così il confronto e l'inverso restano esatti). */
+function dropUndefinedMovement(p: Participant): Participant {
+  const { moved, dashed, ...rest } = p;
+  return { ...rest, ...(moved !== undefined ? { moved } : {}), ...(dashed !== undefined ? { dashed } : {}) };
+}
+
+/** Velocità di un PG o PNG senza scheda collegata: 30 piedi (la regola di base). */
+export const DEFAULT_SPEED_FT = 30;
+
+/**
+ * Movimento di un giocatore in combattimento: solo nel SUO turno, senza essere privo di sensi, e per al più
+ * la sua velocità (raddoppiata con lo scatto). Il costo è quello del percorso (muri e terreno difficile).
+ * Fuori dal combattimento, o per il GM, non c'è limite (il chiamante non lo chiede).
+ */
+export function playerMoveInCombat(
+  state: CampaignState,
+  token: Token,
+  scene: Scene,
+  to: { x: number; y: number },
+): { ok: true; combat: Combat | null; cost: number } | { ok: false; code: "FORBIDDEN" | "INVALID"; message: string } {
+  const combat = combatOf(state, scene.id);
+  if (!combat || !combat.started || replaying()) return { ok: true, combat: null, cost: 0 };
+  const p = combat.participants.find((x) => x.tokenId === token.id);
+  if (!p || combat.turnId !== p.id) return { ok: false, code: "FORBIDDEN", message: MESSAGES.notYourTurn };
+  if (token.conditions.some((c) => c.id === UNCONSCIOUS_CONDITION.id)) return { ok: false, code: "FORBIDDEN", message: MESSAGES.unconsciousNoMove };
+  const cost = movementCost({ x: token.x, y: token.y }, to, scene, wallsOf(state, scene.id), scene.difficult ?? []);
+  if (cost === null) return { ok: false, code: "INVALID", message: MESSAGES.pathBlocked };
+  const budget = ((token.speed ?? DEFAULT_SPEED_FT) / scene.scale.unitsPerCell) * (p.dashed ? 2 : 1);
+  const moved = p.moved ?? 0;
+  if (moved + cost > budget + 1e-9) return { ok: false, code: "INVALID", message: `${MESSAGES.noSpeedLeft} (restano ${Math.max(0, Math.floor((budget - moved) * 10) / 10)} celle)` };
+  const participants = combat.participants.map((x) => (x.id === p.id ? { ...x, moved: moved + cost } : x));
+  return { ok: true, combat: { ...combat, participants }, cost };
+}
+
+/** Scatto: il giocatore nel suo turno (o il GM) attiva/disattiva il raddoppio della velocità. */
+function dashCommand(state: CampaignState, cmd: Extract<Cmd, { type: "combat.dash" }>, actor: Actor): ApplyResult {
+  const combat = combatOf(state, cmd.sceneId);
+  if (!combat) return err("NOT_FOUND", MESSAGES.combatNotFound);
+  const p = combat.participants.find((x) => x.id === cmd.participantId);
+  if (!p) return err("NOT_FOUND", MESSAGES.participantNotFound);
+  const own = p.tokenId ? state.tokens.find((t) => t.id === p.tokenId) : undefined;
+  if (own?.conditions.some((c) => c.id === UNCONSCIOUS_CONDITION.id)) return err("FORBIDDEN", MESSAGES.unconsciousNoMove);
+  if (!isGm(actor)) {
+    const token = p.tokenId ? state.tokens.find((t) => t.id === p.tokenId) : undefined;
+    if (!token || token.ownerUserId !== actor.userId) return err("FORBIDDEN", MESSAGES.notOwner);
+    if (!combat.started) return err("CONFLICT", MESSAGES.combatNotStarted);
+    if (combat.turnId !== p.id) return err("INVALID", MESSAGES.notYourTurn);
+  }
+  const next: Combat = { ...combat, participants: combat.participants.map((x) => (x.id === p.id ? dropUndefinedMovement({ ...x, dashed: !x.dashed }) : x)) };
+  return done(state, writeCombat(state, cmd.sceneId, next), [], [{ type: "combat.restore", sceneId: cmd.sceneId, combat }]);
 }
 
 const restoreCombat = (sceneId: string, combat: Combat | null): Cmd => ({ type: "combat.restore", sceneId, combat });
@@ -220,7 +291,27 @@ export function removeParticipant(tick: Tick, combat: Combat, id: string): Comba
 // Comandi
 // ---------------------------------------------------------------------------
 
+/**
+ * Il giocatore tira l'iniziativa dei PROPRI token, una sola volta: finché il valore non c'è. Dopo, solo il GM
+ * può cambiarla (a mano o rifacendo il tiro). Il GM ha sempre tutto.
+ */
+function playerMayRollInitiative(state: CampaignState, cmd: Extract<Cmd, { type: "combat.setInitiative" }>, actor: Actor): boolean {
+  const combat = combatOf(state, cmd.sceneId);
+  if (!combat || cmd.values.length === 0) return false;
+  return cmd.values.every((v) => {
+    const p = combat.participants.find((x) => x.id === v.participantId);
+    if (!p || p.initiative !== null || p.tokenId === null) return false;
+    const token = state.tokens.find((t) => t.id === p.tokenId);
+    return token !== undefined && token.ownerUserId === actor.userId;
+  });
+}
+
 export function applyCombatCommand(state: CampaignState, cmd: Cmd, actor: Actor): ApplyResult | null {
+  if (cmd.type === "combat.dash") return dashCommand(state, cmd, actor);
+  if (cmd.type === "combat.setInitiative" && !isGm(actor)) {
+    if (!playerMayRollInitiative(state, cmd, actor)) return err("FORBIDDEN", MESSAGES.gmOnly);
+    return combatCommand(state, cmd);
+  }
   switch (cmd.type) {
     case "combat.add":
     case "combat.update":
@@ -233,7 +324,8 @@ export function applyCombatCommand(state: CampaignState, cmd: Cmd, actor: Actor)
     case "combat.previous":
     case "combat.end":
     case "combat.restore":
-      if (!isGm(actor)) return err("FORBIDDEN", MESSAGES.gmOnly);
+      // Il ripristino è l'inverso di un'azione annullabile: lo rifà anche il giocatore che annulla la propria.
+      if (!isGm(actor) && !(cmd.type === "combat.restore" && replaying())) return err("FORBIDDEN", MESSAGES.gmOnly);
       return combatCommand(state, cmd);
     case "effect.add":
     case "effect.update":
@@ -251,7 +343,7 @@ export function applyCombatCommand(state: CampaignState, cmd: Cmd, actor: Actor)
   }
 }
 
-type CombatCmd = Extract<Cmd, { type: `combat.${string}` }>;
+type CombatCmd = Exclude<Extract<Cmd, { type: `combat.${string}` }>, { type: "combat.dash" }>;
 
 function combatCommand(state: CampaignState, cmd: CombatCmd): ApplyResult {
   const scene = findScene(state, cmd.sceneId);
@@ -409,6 +501,11 @@ function effectCommand(state: CampaignState, cmd: EffectCmd): ApplyResult {
         const anchor = state.tokens.find((t) => t.id === input.turnOf);
         if (!anchor || anchor.sceneId !== token.sceneId) return err("INVALID", MESSAGES.unknownTurnOf);
       }
+      // Durata: in combattimento si conta in round (che scalano coi turni); fuori si conta in minuti di gioco
+      // e l'effetto ricorda l'istante di scadenza. Senza durata = senza scadenza, in entrambi i casi.
+      const { minutes, ...rest } = input;
+      const inCombat = (state.combats ?? []).some((c) => c.sceneId === token.sceneId);
+      if (inCombat && minutes !== undefined) return err("INVALID", MESSAGES.effectMinutesInCombat);
       let conditions = token.conditions;
       let addedCondition = false;
       if (input.condition && !conditions.some((c) => c.id === input.condition!.id)) {
@@ -416,7 +513,9 @@ function effectCommand(state: CampaignState, cmd: EffectCmd): ApplyResult {
         if (conditions === token.conditions) return err("INVALID", MESSAGES.tooMany);
         addedCondition = true;
       }
-      return commit(withEffects(token, [...old.effects, { ...input, addedCondition }], conditions));
+      const until = minutes !== undefined ? addMinutes(state.clock ?? DEFAULT_CLOCK, minutes) : undefined;
+      const effect: Effect = { ...rest, addedCondition, ...(until ? { until } : {}) };
+      return commit(withEffects(token, [...old.effects, effect], conditions));
     }
 
     case "effect.update": {

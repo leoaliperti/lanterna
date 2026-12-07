@@ -1,18 +1,60 @@
 import { useState } from "react";
-import { BookOpen, Minus, Plus, Trash2, WandSparkles } from "lucide-react";
-import { spendPactSlot, type SheetSpell } from "@lanterna/shared";
-import { Badge, Button, IconButton, List, ListRow, Menu, Picker, TextField } from "../ui";
+import { BookOpen, Minus, Pencil, Plus, Trash2, WandSparkles } from "lucide-react";
+import { spellStatsSchema, spendPactSlot, type SheetSpell } from "@lanterna/shared";
+import { Badge, Button, IconButton, List, ListRow, Menu } from "../ui";
 import { EmptyState } from "../screens/EmptyState";
 import { bonusLabel, type SectionProps } from "./fields";
 import { spellFromContent } from "./fromContent";
 import { LibraryPicker } from "./LibraryPicker";
-import { applySheetOp, matchesQuery, newId, signed } from "./sheetLogic";
+import { applySheetOp, DAMAGE_LABEL, matchesQuery, newId, RESOLUTION_LABEL, SCHOOL_LABEL, signed } from "./sheetLogic";
+import { SpellFields, type SpellFormValue } from "./SpellFields";
+
+/** Modulo vuoto di un incantesimo (categorie a valori di default). */
+function blankForm(level: number): SpellFormValue {
+  return { ...spellStatsSchema.parse({}), name: "", level, notes: "" };
+}
+
+/** Voce della scheda dal modulo: `prepared` e `classId` restano come sono. */
+function spellFromForm(v: SpellFormValue, base: Pick<SheetSpell, "id" | "prepared" | "classId" | "contentId">): SheetSpell {
+  const { name, level, notes, ...stats } = v;
+  return { ...base, name: name.trim(), level, notes, ...stats };
+}
+
+/** Modulo di una voce esistente (solo le categorie e il testo). */
+function formOf(s: SheetSpell): SpellFormValue {
+  const { id: _id, prepared: _p, classId: _c, contentId: _k, ...rest } = s;
+  void _id;
+  void _p;
+  void _c;
+  void _k;
+  return { ...spellStatsSchema.parse(stripStats(rest)), name: s.name, level: s.level, notes: s.notes };
+}
+
+/** Lascia solo le chiavi delle categorie (lo schema delle statistiche non accetta altro). */
+function stripStats(v: Record<string, unknown>): Record<string, unknown> {
+  const keys = Object.keys(spellStatsSchema.shape);
+  return Object.fromEntries(Object.entries(v).filter(([k]) => keys.includes(k)));
+}
+
+/** Riga di sintesi: scuola, tempo di lancio, gittata, tiro. */
+function spellSummary(s: SheetSpell): string | undefined {
+  const parts = [
+    s.school ? SCHOOL_LABEL[s.school] : null,
+    s.castingTime || null,
+    s.range || null,
+    s.resolution !== "none" ? RESOLUTION_LABEL[s.resolution] : null,
+    s.concentration ? "concentrazione" : null,
+    s.ritual ? "rituale" : null
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : s.notes ? s.notes.slice(0, 120) : undefined;
+}
 
 /** Incantesimi e slot: slot per livello, CD e attacco, elenco con ricerca e aggiunta dalla libreria importata. */
 export function SpellsSection({ doc, derived, roller, change, query }: SectionProps) {
   const [mode, setMode] = useState<"none" | "library" | "manual">("none");
-  const [name, setName] = useState("");
-  const [level, setLevel] = useState(1);
+  const [form, setForm] = useState<SpellFormValue>(() => blankForm(1));
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState<SpellFormValue | null>(null);
 
   const spells = doc.extras.spells.filter((s) => matchesQuery(query, s.name, `livello ${s.level}`, s.notes));
   const levels = [...new Set(spells.map((s) => s.level))].sort((a, b) => a - b);
@@ -112,10 +154,32 @@ export function SpellsSection({ doc, derived, roller, change, query }: SectionPr
                     <ListRow
                       key={s.id}
                       title={s.name}
-                      subtitle={s.notes ? s.notes.slice(0, 120) : undefined}
+                      subtitle={spellSummary(s)}
                       trailing={
                         <span className="s-row">
                           {s.prepared ? <Badge tone="green">Preparato</Badge> : null}
+                          {s.damage ? (
+                            <Button
+                              size="sm"
+                              variant="gray"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void roller.rollFormula(s.damage, `Danno: ${s.name}${s.damageType ? ` (${DAMAGE_LABEL[s.damageType]})` : ""}`);
+                              }}
+                              aria-label={`Danno di ${s.name}, ${s.damage}`}
+                            >
+                              Danno
+                            </Button>
+                          ) : null}
+                          <IconButton
+                            label={`Modifica ${s.name}`}
+                            icon={<Pencil size={16} />}
+                            aria-pressed={editingId === s.id}
+                            onClick={() => {
+                              setEditingId(editingId === s.id ? null : s.id);
+                              setEditForm(formOf(s));
+                            }}
+                          />
                           {s.level > 0 ? (
                             <Menu
                               label={`Lancia ${s.name}`}
@@ -161,21 +225,38 @@ export function SpellsSection({ doc, derived, roller, change, query }: SectionPr
             className="s-form"
             onSubmit={(e) => {
               e.preventDefault();
-              if (!name.trim()) return;
-              add({ id: newId(), name: name.trim(), level, prepared: false, notes: "" });
-              setName("");
+              if (!form.name.trim()) return;
+              add(spellFromForm(form, { id: newId(), prepared: false }));
+              setForm(blankForm(form.level));
             }}
           >
-            <TextField label="Nome dell'incantesimo" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} required />
-            <Picker
-              label="Livello"
-              value={String(level)}
-              onValueChange={(v) => setLevel(Number(v))}
-              options={Array.from({ length: 10 }, (_, i) => ({ value: String(i), label: i === 0 ? "Trucchetto" : `Livello ${i}` }))}
-            />
-            <Button type="submit" size="sm">
+            <SpellFields value={form} onChange={setForm} />
+            <Button type="submit" size="sm" disabled={!form.name.trim()}>
               Aggiungi
             </Button>
+          </form>
+        ) : null}
+        {editingId && editForm ? (
+          <form
+            className="s-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const current = doc.extras.spells.find((s) => s.id === editingId);
+              if (!current || !editForm.name.trim()) return;
+              const next = spellFromForm(editForm, current);
+              change((d) => ({ ...d, extras: { ...d.extras, spells: d.extras.spells.map((s) => (s.id === editingId ? next : s)) } }));
+              setEditingId(null);
+            }}
+          >
+            <SpellFields value={editForm} onChange={setEditForm} />
+            <div className="s-actions">
+              <Button type="submit" size="sm" disabled={!editForm.name.trim()}>
+                Salva
+              </Button>
+              <Button variant="gray" size="sm" onClick={() => setEditingId(null)}>
+                Chiudi
+              </Button>
+            </div>
           </form>
         ) : null}
       </section>
