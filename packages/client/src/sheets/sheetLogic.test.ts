@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { blankDoc, damageSheet, deriveDoc, parseSheetDoc, sightSourceOf, type SheetDoc, type SheetSummary, type TokenView } from "@lanterna/shared";
 import { itemFromContent, spellFromContent } from "./fromContent";
-import { applySheetOp, formulaOf, matchesQuery, normalize, planTokenSync, rollTargetFor, signed, visionFromSheet } from "./sheetLogic";
+import { applySheetOp, attackFormulaOf, attackTargetOf, damageFormulaOf, formulaOf, matchesQuery, normalize, planTokenSync, rollTargetFor, sheetForToken, signed, visionFromSheet } from "./sheetLogic";
 
 /* Dati FITTIZI: nessun contenuto di manuali. */
 
@@ -147,5 +147,25 @@ describe("sincronizzazione scheda -> token", () => {
     expect(planTokenSync([sheet()], [token({ health: null })])).toHaveLength(1);
     expect(planTokenSync([sheet({ tokenId: null })], [token({ health: null })])).toEqual([]);
     expect(planTokenSync([sheet({ tokenId: "assente" })], [token({ health: null })])).toEqual([]);
+  });
+});
+
+describe("tiri di arma e scelta della scheda", () => {
+  const att = { ability: "str" as const, proficient: true, bonus: 1 };
+  it("formula d'attacco e di danno", () => {
+    const doc = blankDoc("Prova");
+    expect(attackFormulaOf(doc, att)).toMatch(/^1d20[+-]\d+$/);
+    expect(attackTargetOf(att)).toEqual({ kind: "attack", ability: "str", proficient: true, bonus: 1 });
+    expect(damageFormulaOf({ damage: " 1d8+3 " })).toBe("1d8+3");
+    expect(damageFormulaOf({ damage: "  " })).toBeNull();
+  });
+  it("sheetForToken: GM per legame, giocatore solo le proprie schede sul proprio token", () => {
+    const s = (id: string, over: object) => ({ id, kind: "pc", name: "Eroe", ownerUserId: "luca", ...over }) as never;
+    const sheets = [s("a", { tokenId: "t1" }), s("b", { ownerUserId: "marco", name: "Altro" })];
+    const tok = { id: "t1", name: "Eroe", ownerUserId: "luca" };
+    expect(sheetForToken(tok, sheets, { userId: "gm", isGm: true })?.id).toBe("a");
+    expect(sheetForToken(tok, [s("b", { ownerUserId: "marco" })], { userId: "luca", isGm: false })).toBeNull();
+    expect(sheetForToken(tok, sheets, { userId: "luca", isGm: false })?.id).toBe("a");
+    expect(sheetForToken({ ...tok, ownerUserId: "marco" }, sheets, { userId: "luca", isGm: false })).toBeNull();
   });
 });

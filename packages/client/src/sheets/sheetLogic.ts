@@ -14,6 +14,7 @@ import {
   type RollEntry,
   type RollSpec,
   type RollTarget,
+  type SheetAttack,
   type RulesContent,
   type SheetDoc,
   type SheetSummary,
@@ -153,6 +154,40 @@ export function formulaOf(spec: RollSpec): string | null {
 export function rollTargetFor(doc: SheetDoc, target: RollTarget): RollSpec {
   const { sheet, content } = engineSheet(doc);
   return rollFor(sheet, content, target);
+}
+
+/**
+ * Scheda da usare per i tiri di un token. GM: la scheda collegata al token. Giocatore: il server non gli dà mai il
+ * legame col token, quindi vale solo per un token SUO e per le SUE schede (pc): quella con lo stesso nome del token,
+ * oppure l'unica che ha. Nessuna corrispondenza sicura = null (niente tiri, mai quelli di una scheda altrui).
+ */
+export function sheetForToken(
+  token: Pick<TokenView, "id" | "name" | "ownerUserId">,
+  sheets: readonly SheetSummary[],
+  viewer: { userId: string; isGm: boolean }
+): SheetSummary | null {
+  if (viewer.isGm) return sheets.find((s) => s.tokenId === token.id) ?? null;
+  if (token.ownerUserId === null || token.ownerUserId !== viewer.userId) return null;
+  const mine = sheets.filter((s) => s.kind === "pc" && s.ownerUserId === viewer.userId);
+  const byName = mine.filter((s) => normalize(s.name) === normalize(token.name));
+  if (byName.length === 1) return byName[0]!;
+  return mine.length === 1 ? mine[0]! : null;
+}
+
+/** Bersaglio del tiro di attacco di un'arma (formula d20 + bonus, vantaggio dalle condizioni). */
+export function attackTargetOf(a: Pick<SheetAttack, "ability" | "proficient" | "bonus">): RollTarget {
+  return { kind: "attack", ability: a.ability, proficient: a.proficient, bonus: a.bonus };
+}
+
+/** Formula d'attacco (`1d20+5`, con adv/dis) o null se fallimento automatico. */
+export function attackFormulaOf(doc: SheetDoc, a: Pick<SheetAttack, "ability" | "proficient" | "bonus">): string | null {
+  return formulaOf(rollTargetFor(doc, attackTargetOf(a)));
+}
+
+/** Formula di danno pulita, o null se l'arma non ne ha. L'esito è tirato dal server. */
+export function damageFormulaOf(a: Pick<SheetAttack, "damage">): string | null {
+  const f = a.damage.trim();
+  return f === "" ? null : f;
 }
 
 /** Descrizione breve del vantaggio/svantaggio per chi legge (e per gli screen reader). */

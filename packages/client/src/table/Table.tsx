@@ -23,7 +23,7 @@ import { SavePrompts } from "../combat/SavePrompts";
 import type { SpellAreaPlan } from "../combat/areaLogic";
 import { isCastShape } from "@lanterna/shared";
 import { EmptyState } from "../screens/EmptyState";
-import { SheetWorkspace, SheetsPanel, SheetsProvider } from "../sheets";
+import { SheetWorkspace, SheetsPanel, SheetsProvider, TokenRollsSheet } from "../sheets";
 import { LibraryPanel } from "../library/LibraryPanel";
 import { useCommands, useRealtimeState } from "../realtime/RealtimeProvider";
 import { ChatLive, ChatPanel, ChatProvider, DiceOverlay, useChat, useChatShortcuts, useChatStore } from "../chat";
@@ -160,6 +160,7 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
   const [areaPlan, setAreaPlan] = useState<SpellAreaPlan | null>(null);
   // Modalità combattimento: barra dei turni sempre visibile in alto (solo in questa finestra).
   const [combatMode, setCombatMode] = useState(false);
+  const [rollsTokenId, setRollsTokenId] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; tokenId: string } | null>(null);
   const mapRef = useRef<MapCanvasHandle>(null);
   const chatStore = useChatStore();
@@ -573,6 +574,11 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
                   {selectedToken.hidden ? "Rivela" : "Nascondi"}
                 </Button>
               ) : null}
+              {selectedToken ? (
+                <Button variant="gray" size="sm" icon={<Swords size={16} />} onClick={() => setRollsTokenId(selectedToken.id)}>
+                  Tiri
+                </Button>
+              ) : null}
               {perms.isGm ? <ActionButtons onAction={(kind) => openAction(kind, selected)} /> : null}
             </Material>
           ) : null}
@@ -615,6 +621,7 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
               openAction("effect", [id], conditionId);
             }}
           />
+          <TokenRollsSheet token={view.tokens.find((t) => t.id === rollsTokenId) ?? null} onClose={() => setRollsTokenId(null)} />
           <ActionSheet view={view} cellSize={scene?.grid.cellSize ?? 70} request={action} onClose={() => setAction(null)} />
           {perms.isGm && !readOnly ? (
             <SpellAreaDialog
