@@ -29,7 +29,8 @@ const barile: LibraryItemPublic = { id: "lib-2", name: "Barile", kind: "object",
 let sockets: FakeSocket[] = [];
 let fetchMock: ReturnType<typeof vi.fn>;
 
-function mount(actor: Actor, items: Array<LibraryItem | LibraryItemPublic>) {
+/** `canEdit`: l'admin globale (modifica ed eliminazione della libreria); il GM non admin non lo ha. */
+function mount(actor: Actor, items: Array<LibraryItem | LibraryItemPublic>, canEdit = true) {
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "DELETE") return new Response(null, { status: 204 });
     const q = new URL(url, "http://x").searchParams.get("q")?.toLowerCase();
@@ -53,7 +54,7 @@ function mount(actor: Actor, items: Array<LibraryItem | LibraryItemPublic>) {
   render(
     <ToastProvider>
       <RealtimeProvider campaignId="c1" client={client}>
-        <LibraryPanel view={view} scene={scene} tokens={view.tokens} />
+        <LibraryPanel view={view} scene={scene} tokens={view.tokens} canEdit={canEdit} />
       </RealtimeProvider>
     </ToastProvider>
   );
@@ -116,12 +117,19 @@ describe("libreria nel client", () => {
     expect(screen.queryByText(/PF /)).toBeNull();
   });
 
+  it("il GM non admin aggiunge alla scena ma non modifica né elimina la libreria", async () => {
+    mount(gm, [goblin], false);
+    expect(await screen.findByRole("button", { name: "Aggiungi Goblin modello alla scena" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Elimina Goblin modello dalla libreria" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Collega la scheda/ })).toBeNull();
+  });
+
   it("stato vuoto con indicazioni per il GM e per il giocatore", async () => {
     mount(gm, []);
     expect(await screen.findByText("Libreria vuota")).toBeTruthy();
     expect(screen.getByText(/Salva nella libreria/)).toBeTruthy();
     cleanup();
-    mount(luca, []);
+    mount(luca, [], false);
     expect(await screen.findByText("Il GM non ha condiviso elementi con te.")).toBeTruthy();
   });
 

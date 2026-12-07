@@ -24,6 +24,8 @@ export interface LibraryPanelProps {
   tokens: readonly TokenView[];
   /** Dopo aver aggiunto un'istanza (es. per chiudere lo sheet su telefono). */
   onAdded?: () => void;
+  /** Modifica ed eliminazione della libreria: solo admin globale (il server risponde 403 agli altri). */
+  canEdit?: boolean;
 }
 
 /**
@@ -31,7 +33,7 @@ export interface LibraryPanelProps {
  * (comando `token.create`: il server decide); il giocatore vede in sola lettura solo i tipi che il server gli
  * concede (di default nessuno) e senza statistiche.
  */
-export function LibraryPanel({ view, scene, tokens, onAdded }: LibraryPanelProps) {
+export function LibraryPanel({ view, scene, tokens, onAdded, canEdit = false }: LibraryPanelProps) {
   const perms = permissionsFor(view);
   const { run } = useCommands();
   const toast = useToast();
@@ -145,9 +147,11 @@ export function LibraryPanel({ view, scene, tokens, onAdded }: LibraryPanelProps
             icon={<Library size={28} />}
             title="Libreria vuota"
             description={
-              perms.isGm
+              canEdit
                 ? "Apri un token e scegli \"Salva nella libreria\": potrai rimetterlo in scena con un clic."
-                : "Il GM non ha condiviso elementi con te."
+                : perms.isGm
+                  ? "Nessun elemento della libreria per questa campagna."
+                  : "Il GM non ha condiviso elementi con te."
             }
           />
         )
@@ -171,7 +175,7 @@ export function LibraryPanel({ view, scene, tokens, onAdded }: LibraryPanelProps
               trailing={
                 <span className="a-row-meta">
                   {item.scope === "global" ? <Badge tone="gray">Globale</Badge> : null}
-                  {perms.isGm && hasStats(item) && item.kind === "monster" && item.contentId ? (
+                  {canEdit && perms.isGm && hasStats(item) && item.kind === "monster" && item.contentId ? (
                     // Con una scheda collegata le azioni vanno nel menu "..." (la riga resta nello spazio disponibile).
                     <Menu
                       label={`Azioni per ${item.name}`}
@@ -186,12 +190,12 @@ export function LibraryPanel({ view, scene, tokens, onAdded }: LibraryPanelProps
                     />
                   ) : perms.isGm && hasStats(item) ? (
                     <>
-                      {item.kind === "monster" ? (
+                      {canEdit && item.kind === "monster" ? (
                         <Button size="sm" variant="gray" onClick={() => setLinking(item)} aria-label={`Collega la scheda a ${item.name}`}>
                           Collega scheda
                         </Button>
                       ) : null}
-                      <IconButton label={`Elimina ${item.name} dalla libreria`} icon={<Trash2 size={16} />} onClick={() => setConfirmDelete(item)} />
+                      {canEdit ? <IconButton label={`Elimina ${item.name} dalla libreria`} icon={<Trash2 size={16} />} onClick={() => setConfirmDelete(item)} /> : null}
                       <Button size="sm" icon={<Plus size={14} />} disabled={!scene} aria-label={`Aggiungi ${item.name} alla scena`} onClick={() => void add(item)}>
                         Aggiungi
                       </Button>

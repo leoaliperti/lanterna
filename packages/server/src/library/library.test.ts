@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { LibraryItem, LibraryItemPublic, ListLibraryResponse, UploadResponse } from "@lanterna/shared";
-import { createCampaignAs, createTable, type Table } from "../test/campaign.js";
-import { ORIGIN, createTestApp, type TestContext } from "../test/helpers.js";
+import { addMemberAs, createCampaignAs, createTable, setRoleAs, type Table } from "../test/campaign.js";
+import { ORIGIN, createTestApp, loginAs, type TestContext } from "../test/helpers.js";
 import { makePng, multipart } from "../test/images.js";
 
 /**
@@ -187,5 +187,69 @@ describe("libreria: giocatori", () => {
     expect((await call("p1", "GET", `/library/${theirs.id}`)).status).toBe(404);
     expect((await call("p1", "GET", "/library")).status).toBe(404);
     expect((await call("p1", "GET", "/library?campaignId=inesistente")).status).toBe(404);
+  });
+});
+
+
+describe("libreria: GM di campagna non admin", () => {
+  it("legge tutto della propria campagna e della libreria globale; scrive solo l'admin (403), anonimo 401", async () => {
+    await start({ LIBRARY_PLAYER_KINDS: "object" });
+    const gmUser = await loginAs(ctx.app, "player");
+    await addMemberAs(ctx, t.gm.cookie, t.campaignId, gmUser.user.id);
+    await setRoleAs(ctx, t.gm.cookie, t.campaignId, gmUser.user.id, "admin");
+    // Un GM di una campagna altrui, poi solo giocatore nella campagna "Qui".
+    const otherCampaign = await createCampaignAs(ctx, t.gm.cookie, "Altra campagna");
+    const hereAsPlayer = await createCampaignAs(ctx, t.gm.cookie, "Campagna con giocatore");
+    await addMemberAs(ctx, t.gm.cookie, hereAsPlayer, gmUser.user.id);
+
+    const mostro = await create({ name: "Mostro del GM", kind: "monster" });
+    const arredo = await create({ name: "Arredo del GM", kind: "object", tags: ["arredo"] });
+    const globale = await create({ name: "Eroe globale", kind: "pc", scope: "global", campaignId: undefined });
+    const altrui = await create({ name: "Mostro altrui", kind: "monster", campaignId: otherCampaign });
+    const comeGiocatore = await create({ name: "Mostro da giocatore", kind: "monster", campaignId: hereAsPlayer });
+
+    const as = (cookie: string | undefined, method: "GET" | "POST" | "PATCH" | "DELETE", url: string, payload?: unknown) =>
+      ctx.app.inject({
+        method,
+        url,
+        headers: { origin: ORIGIN, ...(cookie ? { cookie } : {}) },
+        ...(payload !== undefined ? { payload: payload as object } : {}),
+      });
+    const cookie = gmUser.cookie;
+
+    // Campagna in cui è GM: vista completa, statistiche comprese, tipi riservati compresi.
+    const list = (await as(cookie, "GET", `/library?campaignId=${t.campaignId}`)).json() as ListLibraryResponse<LibraryItem>;
+    expect(list.items.map((i) => i.name).sort()).toEqual(["Arredo del GM", "Eroe globale", "Mostro del GM"].sort());
+    expect(list.items.find((i) => i.id === mostro.id)).toMatchObject({ stats: STAT, campaignId: t.campaignId });
+    const detail = await as(cookie, "GET", `/library/${mostro.id}`);
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json()).toMatchObject({ stats: STAT });
+    // Senza campagna: la libreria globale, completa.
+    const global = (await as(cookie, "GET", "/library")).json() as ListLibraryResponse<LibraryItem>;
+    expect(global.items.map((i) => i.id)).toEqual([globale.id]);
+    expect(global.items[0]).toHaveProperty("stats");
+    expect((await as(cookie, "GET", `/library/${globale.id}`)).json()).toMatchObject({ stats: STAT });
+
+    // Campagna in cui è solo giocatore: stesse regole del giocatore (solo "object", senza statistiche).
+    const asPlayer = (await as(cookie, "GET", `/library?campaignId=${hereAsPlayer}`)).json() as ListLibraryResponse<LibraryItemPublic>;
+    expect(asPlayer.items.map((i) => i.id)).toEqual([]);
+    expect((await as(cookie, "GET", `/library/${comeGiocatore.id}`)).statusCode).toBe(404);
+    expect((await as(cookie, "GET", `/library/${arredo.id}`)).statusCode).toBe(200);
+
+    // Altra campagna (non membro): 404 identico all'inesistente, elementi compresi.
+    expect((await as(cookie, "GET", `/library?campaignId=${otherCampaign}`)).statusCode).toBe(404);
+    expect((await as(cookie, "GET", `/library/${altrui.id}`)).statusCode).toBe(404);
+
+    // Scritture: il GM non admin riceve 403, l'anonimo 401; l'elemento non cambia.
+    const writes: [string, string, unknown?][] = [
+      ["POST", "/library", body({ name: "Intruso" })],
+      ["PATCH", `/library/${mostro.id}`, { name: "Cambiato" }],
+      ["DELETE", `/library/${mostro.id}`],
+    ];
+    for (const [method, url, payload] of writes) {
+      expect((await as(cookie, method as "POST", url, payload)).statusCode, `${method} ${url} GM non admin`).toBe(403);
+      expect((await as(undefined, method as "POST", url, payload)).statusCode, `${method} ${url} anonimo`).toBe(401);
+    }
+    expect((await call<LibraryItem>("gm", "GET", `/library/${mostro.id}`)).json().name).toBe("Mostro del GM");
   });
 });

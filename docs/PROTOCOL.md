@@ -418,7 +418,7 @@ Tabella `library_item` (migrazione `0007_library`), `data` JSON validato con `Li
 
 | Richiesta | Admin | Giocatore |
 |---|---|---|
-| `GET /library?campaignId=&q=&kind=&limit=&offset=` | elementi della campagna + globali (senza `campaignId`: solo globali); ricerca su nome e tag | solo se membro della campagna (altrimenti `404`), solo tipi di `LIBRARY_PLAYER_KINDS` (default nessuno), **senza** `stats` né `campaignId` |
+| `GET /library?campaignId=&q=&kind=&limit=&offset=` | elementi della campagna + globali (senza `campaignId`: solo globali); ricerca su nome e tag | solo se membro della campagna (altrimenti `404`), solo tipi di `LIBRARY_PLAYER_KINDS` (default nessuno), **senza** `stats` né `campaignId`; **GM di quella campagna** (ruolo per campagna, anche senza essere admin): tutti i tipi e le statistiche, senza `campaignId` solo i globali e solo se è GM di almeno una campagna |
 | `GET /library/:id` | sì | come sopra; tipo non consentito o campagna non sua = `404` identico a "inesistente" |
 | `POST /library`, `PATCH /library/:id`, `DELETE /library/:id` | sì | `403` |
 

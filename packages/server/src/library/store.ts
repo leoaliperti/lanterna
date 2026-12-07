@@ -15,10 +15,13 @@ import { campaignMember, libraryItem } from "../db/schema.js";
 
 type Row = typeof libraryItem.$inferSelect;
 
-/** Chi legge: l'admin vede tutto, il giocatore solo i tipi consentiti delle campagne di cui è membro. */
+/**
+ * Chi legge. `full`: vede ogni tipo e le statistiche (l'admin, o il GM della campagna richiesta); altrimenti è
+ * un giocatore e vede solo i tipi consentiti delle campagne di cui è membro, senza statistiche.
+ */
 export interface Viewer {
   userId: string;
-  isAdmin: boolean;
+  full: boolean;
 }
 
 function readContent(row: Row): LibraryContent {
@@ -79,7 +82,7 @@ export async function listLibrary(
   query: ListQuery,
 ): Promise<{ items: LibraryItem[]; total: number }> {
   const conditions: (SQL | undefined)[] = [];
-  if (!viewer.isAdmin) conditions.push(playerVisibility(viewer, playerKinds));
+  if (!viewer.full) conditions.push(playerVisibility(viewer, playerKinds));
   conditions.push(
     query.campaignId
       ? or(isNull(libraryItem.campaignId), eq(libraryItem.campaignId, query.campaignId))

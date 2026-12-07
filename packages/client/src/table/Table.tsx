@@ -421,7 +421,7 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
       id: "library",
       label: "Libreria",
       icon: <Library size={16} />,
-      content: <LibraryPanel view={view} scene={scene} tokens={sceneTokens} onAdded={closeSheet} />
+      content: <LibraryPanel view={view} scene={scene} tokens={sceneTokens} onAdded={closeSheet} canEdit={user.role === "admin"} />
     },
     ...(perms.isGm && scene
       ? [
@@ -606,6 +606,7 @@ function LiveTable({ user, view, actions, mapOnly }: LiveProps) {
           <TokenEditor
             view={view}
             scene={scene}
+            canEditLibrary={user.role === "admin"}
             tokenId={editor.tokenId}
             open={editor.open}
             onOpenChange={(open) => setEditor((e) => ({ ...e, open }))}

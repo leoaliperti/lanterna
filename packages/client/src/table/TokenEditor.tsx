@@ -28,6 +28,8 @@ export interface TokenEditorProps {
    * Con `conditionId` il modulo parte con quella condizione già scelta (clic su una condizione).
    */
   onAddEffect?: (tokenId: string, conditionId?: string) => void;
+  /** Salvare nella libreria: solo admin globale (il server risponde 403 agli altri). */
+  canEditLibrary?: boolean;
 }
 
 const NO_OWNER = "__none__";
@@ -51,7 +53,7 @@ const KIND_OPTIONS = [
  * Scheda del token. Il GM modifica tutto; il giocatore proprietario la vede soltanto (e vede la
  * propria vita se il server gliel'ha inviata). Il server rifiuta comunque cio' che non spetta.
  */
-export function TokenEditor({ view, scene, tokenId, open, onOpenChange, onAddEffect }: TokenEditorProps) {
+export function TokenEditor({ view, scene, tokenId, open, onOpenChange, onAddEffect, canEditLibrary = false }: TokenEditorProps) {
   const { run } = useCommands();
   const toast = useToast();
   const token = useMemo(() => (tokenId ? (view.tokens.find((t) => t.id === tokenId) ?? null) : null), [view.tokens, tokenId]);
@@ -316,7 +318,7 @@ export function TokenEditor({ view, scene, tokenId, open, onOpenChange, onAddEff
               Elimina
             </Button>
           ) : null}
-          {!creating && fields.all ? (
+          {canEditLibrary && !creating && fields.all ? (
             <Menu
               label="Salva nella libreria"
               placement="top-start"

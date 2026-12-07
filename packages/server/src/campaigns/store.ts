@@ -91,6 +91,15 @@ export async function isCampaignGm(db: Db, campaignId: string, userId: string): 
   return (await campaignRoleOf(db, campaignId, userId)) === "gm";
 }
 
+/** Campagne di cui l'utente è GM (il ruolo globale non conta). Vuoto se non è GM di nessuna. */
+export async function gmCampaignIdsOf(db: Db, userId: string): Promise<string[]> {
+  const rows = await db
+    .select({ campaignId: campaignMember.campaignId })
+    .from(campaignMember)
+    .where(and(eq(campaignMember.userId, userId), eq(campaignMember.role, "gm")));
+  return rows.map((r) => r.campaignId);
+}
+
 /** È GM di almeno una campagna: chi può caricare mappe e token, che non appartengono a una campagna sola. */
 export async function isGmSomewhere(db: Db, userId: string): Promise<boolean> {
   const row = await db.query.campaignMember.findFirst({

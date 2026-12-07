@@ -44,7 +44,7 @@ Campi sconosciuti vengono **rifiutati** (errore, non ignorati).
 ## Visibilità
 
 - L'admin/GM legge tutto.
-- Il giocatore legge solo i tipi in `CONTENT_PLAYER_KINDS` (default `item,spell`; ammessi: `item`, `spell`, `class`, `species`, `altro`). **`monster` e `note` sono sempre riservati al GM**, anche se messi in quella variabile. I documenti legati a una campagna li vedono solo i membri.
+- Il giocatore legge solo i tipi in `CONTENT_PLAYER_KINDS` (default `item,spell`; ammessi: `item`, `spell`, `class`, `species`, `altro`). **`monster` e `note` sono sempre riservati al GM**, anche se messi in quella variabile. I documenti legati a una campagna li vedono solo i membri. Il GM di una campagna (ruolo per campagna, anche senza essere admin) legge ogni tipo dei documenti globali e di quelle campagne; non vede i documenti di campagne in cui è solo giocatore.
 - Ciò che un giocatore non può vedere risponde 404 (come se non esistesse), non 403.
 
 ## Come importare

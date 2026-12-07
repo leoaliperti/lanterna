@@ -9,7 +9,7 @@ import {
   importContent,
   listContent,
   playerKinds,
-  type Viewer,
+  viewerFor,
 } from "./store.js";
 
 const idParam = { type: "string", minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9_-]+$" } as const;
@@ -24,10 +24,8 @@ export async function contentRoutes(app: FastifyInstance, config: AppConfig) {
   const onlyAdmin = requireRole("admin");
   const db = app.database.db;
   const kinds = playerKinds(config.contentPlayerKinds);
-  const viewerOf = (request: { session: { user: { id: string; role: string } } | null }): Viewer => ({
-    userId: request.session!.user.id,
-    isAdmin: request.session!.user.role === "admin",
-  });
+  const viewerOf = (request: { session: { user: { id: string; role: string } } | null }) =>
+    viewerFor(db, request.session!.user.id, request.session!.user.role === "admin");
 
   app.post(
     "/content/import",
@@ -71,7 +69,7 @@ export async function contentRoutes(app: FastifyInstance, config: AppConfig) {
     },
     async (request) => {
       const { kind, q, campaignId, limit = 50, offset = 0 } = request.query;
-      return listContent(db, viewerOf(request), kinds, {
+      return listContent(db, await viewerOf(request), kinds, {
         ...(kind ? { kind } : {}),
         ...(q ? { q } : {}),
         ...(campaignId ? { campaignId } : {}),
@@ -85,7 +83,7 @@ export async function contentRoutes(app: FastifyInstance, config: AppConfig) {
     "/content/:id",
     { onRequest: requireSession, schema: { params: { type: "object", required: ["id"], properties: { id: idParam } } } },
     async (request, reply) => {
-      const doc = await getContent(db, viewerOf(request), kinds, request.params.id);
+      const doc = await getContent(db, await viewerOf(request), kinds, request.params.id);
       if (!doc) return reply.code(404).send({ error: "Contenuto inesistente" });
       return doc;
     },

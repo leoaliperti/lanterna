@@ -10,7 +10,7 @@ import {
   type TokenKind,
 } from "@lanterna/shared";
 import { requireRole, requireSession } from "../auth/session.js";
-import { campaignExists } from "../campaigns/store.js";
+import { campaignExists, gmCampaignIdsOf, isCampaignGm, isGmSomewhere } from "../campaigns/store.js";
 import type { AppConfig } from "../config.js";
 import { asset, content } from "../db/schema.js";
 import { parseAssetUrl } from "../media/assetUrl.js";
@@ -32,8 +32,10 @@ function invalid(reply: FastifyReply, issues: { path: PropertyKey[]; message: st
  * Libreria di token e oggetti riutilizzabili (M10).
  *
  * - Creare, modificare, eliminare: solo admin (`requireRole`, prima di leggere il corpo).
- * - Leggere: l'admin tutto; il giocatore solo gli elementi dei tipi di `LIBRARY_PLAYER_KINDS` (default
- *   nessuno) della propria campagna o globali, SENZA statistiche. Campagna non propria = 404.
+ * - Leggere: l'admin tutto; il GM di una campagna (ruolo per campagna) vede tutto degli elementi globali e di
+ *   quella campagna, statistiche comprese; il giocatore solo gli elementi dei tipi di `LIBRARY_PLAYER_KINDS`
+ *   (default nessuno) della propria campagna o globali, SENZA statistiche. Campagna non propria = 404.
+ * - Il GM senza `campaignId` vede la libreria globale; mai gli elementi di campagne in cui non è GM.
  * - Un elemento non è un token: per metterlo in scena il client usa `token.create`.
  */
 export async function libraryRoutes(app: FastifyInstance, config: AppConfig) {
@@ -80,20 +82,30 @@ export async function libraryRoutes(app: FastifyInstance, config: AppConfig) {
       const user = request.session!.user;
       const isAdmin = user.role === "admin";
       const { campaignId, kind, q, limit = 50, offset = 0 } = request.query;
+      let full = isAdmin;
       if (isAdmin) {
         if (campaignId && !(await campaignExists(db, campaignId))) return reply.code(404).send({ error: "Campagna inesistente" });
       } else {
-        // Il giocatore deve indicare una campagna di cui è membro; altrimenti la stessa risposta di "inesistente".
-        if (!campaignId || !(await isMember(db, campaignId, user.id))) return reply.code(404).send({ error: "Campagna inesistente" });
+        const gmOf = await gmCampaignIdsOf(db, user.id);
+        if (campaignId) {
+          // Il GM di quella campagna vede tutto; il giocatore membro solo i tipi consentiti. Altro = 404 identico.
+          const isGm = gmOf.includes(campaignId);
+          if (!isGm && !(await isMember(db, campaignId, user.id))) return reply.code(404).send({ error: "Campagna inesistente" });
+          full = isGm;
+        } else {
+          // Senza campagna: solo la libreria globale, e solo a chi è GM di almeno una campagna.
+          if (gmOf.length === 0) return reply.code(404).send({ error: "Campagna inesistente" });
+          full = true;
+        }
       }
-      const page = await listLibrary(db, { userId: user.id, isAdmin }, playerKinds, {
+      const page = await listLibrary(db, { userId: user.id, full }, playerKinds, {
         campaignId,
         kind: kind as TokenKind | undefined,
         q: q?.trim() || undefined,
         limit,
         offset,
       });
-      return { items: isAdmin ? page.items : page.items.map(toPublic), total: page.total };
+      return { items: full ? page.items : page.items.map(toPublic), total: page.total };
     },
   );
 
@@ -105,6 +117,9 @@ export async function libraryRoutes(app: FastifyInstance, config: AppConfig) {
       const item = await getItem(db, request.params.id);
       if (!item) return reply.code(404).send({ error: "Elemento inesistente" });
       if (user.role === "admin") return item;
+      // GM (della campagna dell'elemento, o di una qualsiasi per un elemento globale): vista completa.
+      const gm = item.campaignId === null ? await isGmSomewhere(db, user.id) : await isCampaignGm(db, item.campaignId, user.id);
+      if (gm) return item;
       // Giocatore: stesse regole dell'elenco; ogni rifiuto è lo stesso 404.
       const allowed =
         playerKinds.includes(item.kind) && (item.campaignId === null || (await isMember(db, item.campaignId, user.id)));
