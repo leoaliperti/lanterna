@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Command, CampaignView, ServerMessage } from "@lanterna/shared";
-import { command, createTable, hello, populate, scene, MAIN, type Table } from "../test/campaign.js";
+import { command, createTable, hello, populate, MAIN, type Table } from "../test/campaign.js";
 import { createTestApp, type TestContext } from "../test/helpers.js";
 import { WsClient, listen, settle } from "../test/ws.js";
 
